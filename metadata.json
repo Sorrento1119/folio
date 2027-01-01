@@ -1,0 +1,8 @@
+{
+  "name": "Remix Remix Folio — Automatic Photobook Creator",
+  "description": "Local-first automatic photobook designer using recursive slicing trees, dynamic programming pagination, and lossless original-quality PDF export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

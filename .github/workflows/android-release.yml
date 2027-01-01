@@ -1,0 +1,151 @@
+name: Android Release APK
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version label for manual build (e.g. v1.0.0-test)"
+        required: false
+        default: "v0.0.0-dev"
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine version
+        id: meta
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "version=${{ github.event.inputs.version || 'v0.0.0-dev' }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install web dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Type check
+        run: npm run lint
+
+      - name: Build production web bundle
+        run: npm run build
+
+      - name: Prepare Capacitor Android project
+        run: |
+          if [[ ! -d android ]]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Configure environment-based release signing
+        run: |
+          cat <<'EOF' >> android/app/build.gradle
+
+          def ksPath = System.getenv("ANDROID_KEYSTORE_PATH")
+          def ksPass = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+          def keyAliasEnv = System.getenv("ANDROID_KEY_ALIAS")
+          def keyPass = System.getenv("ANDROID_KEY_PASSWORD")
+          if (ksPath && new File(ksPath).exists() && ksPass && keyAliasEnv && keyPass) {
+              android {
+                  signingConfigs {
+                      release {
+                          storeFile file(ksPath)
+                          storePassword ksPass
+                          keyAlias keyAliasEnv
+                          keyPassword keyPass
+                      }
+                  }
+                  buildTypes {
+                      release {
+                          signingConfig signingConfigs.release
+                      }
+                  }
+              }
+          }
+          EOF
+
+      - name: Decode signing keystore from private secrets (if configured)
+        id: signing
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [[ -n "$KEYSTORE_B64" && -n "$KEYSTORE_PASS" && -n "$KEY_ALIAS" && -n "$KEY_PASS" ]]; then
+            echo "has_signing=true" >> "$GITHUB_OUTPUT"
+            echo "$KEYSTORE_B64" | base64 --decode > "${RUNNER_TEMP}/folio-release.jks"
+          else
+            echo "has_signing=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Android signing secrets not configured. Building unsigned release APK instead."
+          fi
+
+      - name: Build release APK
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/folio-release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+
+          mkdir -p ../release-android
+          if [[ "${{ steps.signing.outputs.has_signing }}" == "true" ]]; then
+            cp app/build/outputs/apk/release/app-release.apk "../release-android/folio-${VERSION}-android.apk"
+          elif [[ -f app/build/outputs/apk/release/app-release-unsigned.apk ]]; then
+            cp app/build/outputs/apk/release/app-release-unsigned.apk "../release-android/folio-${VERSION}-android-unsigned.apk"
+          else
+            cp app/build/outputs/apk/release/app-release.apk "../release-android/folio-${VERSION}-android-unsigned.apk"
+          fi
+
+      - name: Clean up decoded keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/folio-release.jks"
+
+      - name: Generate APK SHA-256 checksum
+        run: |
+          cd release-android
+          sha256sum *.apk > SHA256SUMS-android.txt
+          cat SHA256SUMS-android.txt
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: folio-android-${{ steps.meta.outputs.version }}
+          path: release-android/*
+
+      - name: Attach APK to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-android/*.apk
+            release-android/SHA256SUMS-android.txt
