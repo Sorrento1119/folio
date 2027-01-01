@@ -100,10 +100,46 @@ export interface CropRect {
 
 export type FitMode = 'contain' | 'cover';
 
+export type BorderLineStyle = 'solid' | 'double' | 'dashed' | 'dotted';
+
+export type PhotoFramePresetId =
+  | 'none'
+  | 'thin'
+  | 'bold'
+  | 'double'
+  | 'dashed'
+  | 'mat'
+  | 'polaroid'
+  | 'shadow'
+  | 'rounded'
+  | 'corners';
+
+export type PageFrameStyle =
+  | 'none'
+  | 'single'
+  | 'double'
+  | 'dashed'
+  | 'corners'
+  | 'ornate'
+  | 'thick-mat';
+
+export interface PageFrameConfig {
+  style: PageFrameStyle;
+  color: string;
+  widthMm: number;
+  insetMm: number;
+  radiusMm?: number;
+}
+
 export interface ElementStyle {
   borderColor?: string;
   borderWidthMm?: number;
   borderRadiusMm?: number;
+  borderStyle?: BorderLineStyle;
+  framePreset?: PhotoFramePresetId;
+  framePaddingMm?: number;
+  frameBackgroundColor?: string;
+  cornerOrnament?: boolean;
   opacity?: number;
   shadow?: boolean;
   backgroundColor?: string;
@@ -154,6 +190,8 @@ export interface AlbumPage {
   trimWidthMm: number;
   trimHeightMm: number;
   background: string;
+  frame?: PageFrameConfig | null;
+  fullBleed?: boolean;
   elements: PageElement[];
   locked: boolean;
   layoutSeed: number;
@@ -225,7 +263,7 @@ export type ExportMode = 'original' | 'professional' | 'sharing';
 
 export type ExportScope = 'interior' | 'spreads' | 'cover-front' | 'cover-back' | 'cover-wraparound' | 'all-bundle';
 
-export type LayoutDensity = 'spacious' | 'balanced' | 'compact';
+export type LayoutDensity = 'spacious' | 'balanced' | 'compact' | 'full-bleed';
 
 export interface AlbumSettings {
   formatPreset: PageFormatPresetId;
@@ -265,7 +303,20 @@ export interface AlbumSettings {
   defaultTemplateId?: string;
   defaultDividerStyle?: ChapterDividerStyle;
   layoutDensity?: LayoutDensity;
+  pageFrame?: PageFrameConfig | null;
+  defaultPhotoFrame?: PhotoFramePresetId;
+  fullBleedOuterBorder?: boolean;
+  fullBleedBorderColor?: string;
   pricing?: PrintPricingConfig;
+}
+
+export interface CoverSpineConfig {
+  text: string;
+  fontFamily: string;
+  fontSizePt: number;
+  color: string;
+  backgroundColor: string;
+  direction: 'top-down' | 'bottom-up';
 }
 
 export interface CoverConfig {
@@ -279,7 +330,11 @@ export interface CoverConfig {
   coverAssetId: string | null;
   backgroundColor: string;
   textColor: string;
-  layout: 'framed' | 'full-bleed-safe' | 'typographic' | 'split';
+  layout: 'framed' | 'full-bleed-safe' | 'typographic' | 'split' | 'editorial-band' | 'collage';
+  frontPage?: AlbumPage | null;
+  backPage?: AlbumPage | null;
+  spine?: CoverSpineConfig | null;
+  frame?: PageFrameConfig | null;
 }
 
 export interface AlbumProject {

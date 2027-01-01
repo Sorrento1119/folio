@@ -6,11 +6,15 @@ import {
   closePath,
   degrees,
   endPath,
+  fill,
   lineTo,
   moveTo,
   popGraphicsState,
   pushGraphicsState,
+  restoreDashPattern,
   rgb,
+  setDashPattern,
+  setFillingColor,
   setLineWidth,
   setStrokingColor,
   stroke,
@@ -24,10 +28,12 @@ import type {
   ExportMode,
   ExportScope,
   PageElement,
+  PageFrameConfig,
   PhotoAsset,
   PreflightIssue,
   PreflightReport,
 } from '../types/photobook';
+import { scalePageElementsToTrim } from './pagination';
 import { getOriginalBlob } from './assetStorage';
 import { normalizeQuarterRotation } from './exifParser';
 import { calculateSpineWidthMm, mmToPt } from './themes';
@@ -588,6 +594,126 @@ export async function exportAlbumToPdf(
     return img;
   };
 
+  const pushRoundedRectPath = (
+    pdfPage: PDFPage,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    r: number
+  ) => {
+    const k = 0.5522847498;
+    const kr = r * k;
+    pdfPage.pushOperators(
+      moveTo(x + r, y),
+      lineTo(x + w - r, y),
+      appendBezierCurve(x + w - r + kr, y, x + w, y + r - kr, x + w, y + r),
+      lineTo(x + w, y + h - r),
+      appendBezierCurve(x + w, y + h - r + kr, x + w - r + kr, y + h, x + w - r, y + h),
+      lineTo(x + r, y + h),
+      appendBezierCurve(x + r - kr, y + h, x, y + h - r + kr, x, y + h - r),
+      lineTo(x, y + r),
+      appendBezierCurve(x, y + r - kr, x + r - kr, y, x + r, y),
+      closePath()
+    );
+  };
+
+  const drawPageFramePdf = (
+    pdfPage: PDFPage,
+    frame: PageFrameConfig | null | undefined,
+    originXMm: number,
+    originYMm: number,
+    wMm: number,
+    hMm: number,
+    mediaHeightMm: number
+  ) => {
+    if (!frame || frame.style === 'none' || frame.widthMm <= 0) return;
+    const color = hexToRgb(frame.color || '#111315');
+    const lw = Math.max(0.5, mmToPt(frame.widthMm));
+    const insetPt = Math.max(0, mmToPt(frame.insetMm));
+    const x0 = mmToPt(originXMm);
+    const yBottom0 = mmToPt(mediaHeightMm - (originYMm + hMm));
+    const wPt = mmToPt(wMm);
+    const hPt = mmToPt(hMm);
+    const radiusPt = Math.max(0, mmToPt(frame.radiusMm ?? 0));
+
+    if (frame.style === 'thick-mat') {
+      const half = lw / 2;
+      pdfPage.drawRectangle({
+        x: x0 + half,
+        y: yBottom0 + half,
+        width: Math.max(1, wPt - lw),
+        height: Math.max(1, hPt - lw),
+        borderColor: color,
+        borderWidth: lw,
+      });
+      return;
+    }
+
+    const fx = x0 + insetPt;
+    const fy = yBottom0 + insetPt;
+    const fw = Math.max(2, wPt - insetPt * 2);
+    const fh = Math.max(2, hPt - insetPt * 2);
+
+    const strokeRect = (rx: number, ry: number, rw: number, rh: number, sw: number, rr: number, dashed = false) => {
+      pdfPage.pushOperators(pushGraphicsState());
+      pdfPage.pushOperators(setStrokingColor(color), setLineWidth(sw));
+      if (dashed) {
+        pdfPage.pushOperators(setDashPattern([sw * 4 + 3, sw * 2.5 + 2], 0));
+      }
+      if (rr > 0.25) {
+        pushRoundedRectPath(pdfPage, rx, ry, rw, rh, Math.min(rr, Math.min(rw, rh) / 2));
+        pdfPage.pushOperators(stroke());
+      } else {
+        pdfPage.pushOperators(moveTo(rx, ry), lineTo(rx + rw, ry), lineTo(rx + rw, ry + rh), lineTo(rx, ry + rh), closePath(), stroke());
+      }
+      if (dashed) {
+        pdfPage.pushOperators(restoreDashPattern());
+      }
+      pdfPage.pushOperators(popGraphicsState());
+    };
+
+    if (frame.style === 'single') {
+      strokeRect(fx, fy, fw, fh, lw, radiusPt, false);
+    } else if (frame.style === 'dashed') {
+      strokeRect(fx, fy, fw, fh, lw, radiusPt, true);
+    } else if (frame.style === 'double') {
+      const gap = Math.max(2.5, mmToPt(1.8));
+      strokeRect(fx, fy, fw, fh, lw, radiusPt, false);
+      strokeRect(fx + gap, fy + gap, Math.max(2, fw - gap * 2), Math.max(2, fh - gap * 2), Math.max(0.4, lw * 0.65), Math.max(0, radiusPt - gap * 0.5), false);
+    } else if (frame.style === 'corners') {
+      const arm = Math.max(10, Math.min(fw, fh) * 0.085, mmToPt(10));
+      pdfPage.pushOperators(pushGraphicsState());
+      pdfPage.pushOperators(setStrokingColor(color), setLineWidth(lw));
+      pdfPage.pushOperators(
+        // bottom-left
+        moveTo(fx, fy + arm), lineTo(fx, fy), lineTo(fx + arm, fy),
+        // bottom-right
+        moveTo(fx + fw - arm, fy), lineTo(fx + fw, fy), lineTo(fx + fw, fy + arm),
+        // top-left
+        moveTo(fx, fy + fh - arm), lineTo(fx, fy + fh), lineTo(fx + arm, fy + fh),
+        // top-right
+        moveTo(fx + fw - arm, fy + fh), lineTo(fx + fw, fy + fh), lineTo(fx + fw, fy + fh - arm),
+        stroke()
+      );
+      pdfPage.pushOperators(popGraphicsState());
+    } else {
+      // ornate
+      const gap = Math.max(2.2, mmToPt(1.5));
+      const sq = Math.max(3, mmToPt(2.6));
+      strokeRect(fx, fy, fw, fh, lw, radiusPt, false);
+      strokeRect(fx + gap, fy + gap, Math.max(2, fw - gap * 2), Math.max(2, fh - gap * 2), Math.max(0.4, lw * 0.55), Math.max(0, radiusPt - gap * 0.5), false);
+      for (const [cx, cy] of [
+        [fx, fy],
+        [fx + fw - sq, fy],
+        [fx, fy + fh - sq],
+        [fx + fw - sq, fy + fh - sq],
+      ]) {
+        pdfPage.drawRectangle({ x: cx, y: cy, width: sq, height: sq, color });
+      }
+    }
+  };
+
   const renderPageElements = async (
     pdfPage: PDFPage,
     page: AlbumPage,
@@ -663,49 +789,78 @@ export async function exportAlbumToPdf(
         const photoAreaYBottomPt = yBottomPt + capReservePt;
         const photoAreaHMm = Math.max(3, el.heightMm - capReservePt * (25.4 / 72));
 
+        const padPt = el.style.framePaddingMm ? Math.max(0, mmToPt(el.style.framePaddingMm)) : 0;
+        const innerXPt = xPt + padPt;
+        const innerYPt = photoAreaYBottomPt + padPt;
+        const innerWPt = Math.max(2, wPt - padPt * 2);
+        const innerHPt = Math.max(2, photoAreaHPt - padPt * 2);
+        const innerHMm = Math.max(2, innerHPt * (25.4 / 72));
+        const innerWMm = Math.max(2, innerWPt * (25.4 / 72));
+
+        const borderRadiusPt = el.style.borderRadiusMm
+          ? Math.max(0, Math.min(Math.min(wPt, photoAreaHPt) / 2, mmToPt(el.style.borderRadiusMm)))
+          : 0;
+        const innerRadiusPt = Math.max(0, borderRadiusPt - padPt * 0.4);
+        const borderWidthPt = el.style.borderWidthMm && el.style.borderWidthMm > 0 ? mmToPt(el.style.borderWidthMm) : 0;
+        const borderStyle = el.style.borderStyle ?? 'solid';
+        const frameBg = el.style.frameBackgroundColor && el.style.frameBackgroundColor !== 'transparent'
+          ? el.style.frameBackgroundColor
+          : null;
+
+        // Subtle drop shadow behind photo frame
+        if (el.style.shadow) {
+          pdfPage.drawRectangle({
+            x: xPt + 2,
+            y: photoAreaYBottomPt - 2.5,
+            width: wPt,
+            height: photoAreaHPt,
+            color: rgb(0.06, 0.07, 0.09),
+            opacity: 0.12,
+          });
+        }
+
+        // Optional archival mat / print border fill
+        if (frameBg) {
+          if (borderRadiusPt > 0.25) {
+            pdfPage.pushOperators(pushGraphicsState());
+            pdfPage.pushOperators(setFillingColor(hexToRgb(frameBg)));
+            pushRoundedRectPath(pdfPage, xPt, photoAreaYBottomPt, wPt, photoAreaHPt, borderRadiusPt);
+            pdfPage.pushOperators(fill());
+            pdfPage.pushOperators(popGraphicsState());
+          } else {
+            pdfPage.drawRectangle({
+              x: xPt,
+              y: photoAreaYBottomPt,
+              width: wPt,
+              height: photoAreaHPt,
+              color: hexToRgb(frameBg),
+              opacity: el.style.opacity ?? 1,
+            });
+          }
+        }
+
         // Compute combined lossless PDF rotation (EXIF + user 90° left/right) and effective aspect ratio
         const totalCwDeg = getPdfRotationForAsset(asset, el.crop, mode);
         const swapAr = totalCwDeg === 90 || totalCwDeg === 270;
         const effectiveImgAr = swapAr ? img.height / img.width : img.width / img.height;
-        const slotAr = el.widthMm / photoAreaHMm;
-        let drawW = wPt;
-        let drawH = photoAreaHPt;
-        let drawX = xPt;
-        let drawY = photoAreaYBottomPt;
+        const slotAr = innerWMm / innerHMm;
+        let drawW = innerWPt;
+        let drawH = innerHPt;
+        let drawX = innerXPt;
+        let drawY = innerYPt;
         if (!el.crop && el.fitMode === 'contain' && Math.abs(effectiveImgAr - slotAr) / Math.max(effectiveImgAr, slotAr) > 0.01) {
           if (effectiveImgAr > slotAr) {
-            drawH = wPt / effectiveImgAr;
-            drawY = photoAreaYBottomPt + (photoAreaHPt - drawH) / 2;
+            drawH = innerWPt / effectiveImgAr;
+            drawY = innerYPt + (innerHPt - drawH) / 2;
           } else {
-            drawW = photoAreaHPt * effectiveImgAr;
-            drawX = xPt + (wPt - drawW) / 2;
+            drawW = innerHPt * effectiveImgAr;
+            drawX = innerXPt + (innerWPt - drawW) / 2;
           }
         }
-        const borderRadiusPt = el.style.borderRadiusMm
-          ? Math.max(0, Math.min(Math.min(wPt, photoAreaHPt) / 2, mmToPt(el.style.borderRadiusMm)))
-          : 0;
-        const borderWidthPt = el.style.borderWidthMm && el.style.borderWidthMm > 0 ? mmToPt(el.style.borderWidthMm) : 0;
 
-        const pushRoundedRectPath = (x: number, y: number, w: number, h: number, r: number) => {
-          const k = 0.5522847498;
-          const kr = r * k;
-          pdfPage.pushOperators(
-            moveTo(x + r, y),
-            lineTo(x + w - r, y),
-            appendBezierCurve(x + w - r + kr, y, x + w, y + r - kr, x + w, y + r),
-            lineTo(x + w, y + h - r),
-            appendBezierCurve(x + w, y + h - r + kr, x + w - r + kr, y + h, x + w - r, y + h),
-            lineTo(x + r, y + h),
-            appendBezierCurve(x + r - kr, y + h, x, y + h - r + kr, x, y + h - r),
-            lineTo(x, y + r),
-            appendBezierCurve(x, y + r - kr, x + r - kr, y, x + r, y),
-            closePath()
-          );
-        };
-
-        if (borderRadiusPt > 0.25) {
+        if (innerRadiusPt > 0.25) {
           pdfPage.pushOperators(pushGraphicsState());
-          pushRoundedRectPath(xPt, photoAreaYBottomPt, wPt, photoAreaHPt, borderRadiusPt);
+          pushRoundedRectPath(pdfPage, innerXPt, innerYPt, innerWPt, innerHPt, innerRadiusPt);
           pdfPage.pushOperators(clip(), endPath());
         }
 
@@ -721,29 +876,63 @@ export async function exportAlbumToPdf(
           el.rotationDeg || 0
         );
 
-        if (borderRadiusPt > 0.25) {
+        if (innerRadiusPt > 0.25) {
           pdfPage.pushOperators(popGraphicsState());
         }
 
-        // Optional border around photo area (vector rounded path when radius > 0)
+        // Optional border around outer photo frame (solid, double, dashed, dotted)
         if (borderWidthPt > 0) {
-          if (borderRadiusPt > 0.25) {
+          const strokeCol = hexToRgb(el.style.borderColor || '#D4D0C8');
+          const strokeBox = (bx: number, by: number, bw: number, bh: number, sw: number, rr: number) => {
             pdfPage.pushOperators(pushGraphicsState());
-            pdfPage.pushOperators(setStrokingColor(hexToRgb(el.style.borderColor || '#D4D0C8')));
-            pdfPage.pushOperators(setLineWidth(borderWidthPt));
-            pushRoundedRectPath(xPt, photoAreaYBottomPt, wPt, photoAreaHPt, borderRadiusPt);
-            pdfPage.pushOperators(stroke());
+            pdfPage.pushOperators(setStrokingColor(strokeCol), setLineWidth(sw));
+            if (borderStyle === 'dashed') {
+              pdfPage.pushOperators(setDashPattern([sw * 3 + 2.5, sw * 2 + 1.5], 0));
+            } else if (borderStyle === 'dotted') {
+              pdfPage.pushOperators(setDashPattern([Math.max(0.8, sw), Math.max(1.8, sw * 2)], 0));
+            }
+            if (rr > 0.25) {
+              pushRoundedRectPath(pdfPage, bx, by, bw, bh, Math.min(rr, Math.min(bw, bh) / 2));
+              pdfPage.pushOperators(stroke());
+            } else {
+              pdfPage.pushOperators(moveTo(bx, by), lineTo(bx + bw, by), lineTo(bx + bw, by + bh), lineTo(bx, by + bh), closePath(), stroke());
+            }
+            if (borderStyle === 'dashed' || borderStyle === 'dotted') {
+              pdfPage.pushOperators(restoreDashPattern());
+            }
             pdfPage.pushOperators(popGraphicsState());
+          };
+
+          if (borderStyle === 'double') {
+            const outerSw = Math.max(0.45, borderWidthPt * 0.34);
+            const gap = Math.max(1.5, borderWidthPt * 0.55);
+            strokeBox(xPt, photoAreaYBottomPt, wPt, photoAreaHPt, outerSw, borderRadiusPt);
+            strokeBox(
+              xPt + gap,
+              photoAreaYBottomPt + gap,
+              Math.max(2, wPt - gap * 2),
+              Math.max(2, photoAreaHPt - gap * 2),
+              outerSw,
+              Math.max(0, borderRadiusPt - gap * 0.4)
+            );
           } else {
-            pdfPage.drawRectangle({
-              x: xPt,
-              y: photoAreaYBottomPt,
-              width: wPt,
-              height: photoAreaHPt,
-              borderColor: hexToRgb(el.style.borderColor || '#D4D0C8'),
-              borderWidth: borderWidthPt,
-            });
+            strokeBox(xPt, photoAreaYBottomPt, wPt, photoAreaHPt, borderWidthPt, borderRadiusPt);
           }
+        }
+
+        // Optional archival triangular photo corners
+        if (el.style.cornerOrnament) {
+          const cs = Math.max(6, Math.min(18, mmToPt(3.8)));
+          const cCol = hexToRgb(el.style.borderColor && el.style.borderColor !== '#CBD0D8' ? el.style.borderColor : '#23201B');
+          pdfPage.pushOperators(pushGraphicsState());
+          pdfPage.pushOperators(setFillingColor(cCol));
+          pdfPage.pushOperators(
+            moveTo(xPt, photoAreaYBottomPt), lineTo(xPt + cs, photoAreaYBottomPt), lineTo(xPt, photoAreaYBottomPt + cs), closePath(), fill(),
+            moveTo(xPt + wPt, photoAreaYBottomPt), lineTo(xPt + wPt - cs, photoAreaYBottomPt), lineTo(xPt + wPt, photoAreaYBottomPt + cs), closePath(), fill(),
+            moveTo(xPt, photoAreaYBottomPt + photoAreaHPt), lineTo(xPt + cs, photoAreaYBottomPt + photoAreaHPt), lineTo(xPt, photoAreaYBottomPt + photoAreaHPt - cs), closePath(), fill(),
+            moveTo(xPt + wPt, photoAreaYBottomPt + photoAreaHPt), lineTo(xPt + wPt - cs, photoAreaYBottomPt + photoAreaHPt), lineTo(xPt + wPt, photoAreaYBottomPt + photoAreaHPt - cs), closePath(), fill()
+          );
+          pdfPage.pushOperators(popGraphicsState());
         }
 
         // Optional caption rendered inside reserved bottom band of element bounds
@@ -765,8 +954,11 @@ export async function exportAlbumToPdf(
       }
     }
 
-    // Optional page number (outside photo area, inside safe footer margin)
-    if (settings.showPageNumbers && pageNumberLabel && page.kind === 'content') {
+    // Optional decorative page border frame
+    drawPageFramePdf(pdfPage, page.frame, originXMm, originYMm, page.trimWidthMm, page.trimHeightMm, mediaHeightMm);
+
+    // Optional page number (outside photo area, inside safe footer margin; suppressed on full-bleed pages)
+    if (settings.showPageNumbers && pageNumberLabel && page.kind === 'content' && !page.fullBleed) {
       const label = String(pageNumberLabel);
       const isRight = pageNumberLabel % 2 === 1;
       const numFont = fonts.sans;
@@ -789,6 +981,18 @@ export async function exportAlbumToPdf(
 
   const renderCoverFront = async (pdfPage: PDFPage, ox: number, oy: number, wMm: number, hMm: number, mediaH: number) => {
     const cover = project.cover;
+    if (cover.frontPage) {
+      const scaled = scalePageElementsToTrim(cover.frontPage, wMm, hMm);
+      pdfPage.drawRectangle({
+        x: mmToPt(ox),
+        y: mmToPt(mediaH - (oy + hMm)),
+        width: mmToPt(wMm),
+        height: mmToPt(hMm),
+        color: hexToRgb(scaled.background || cover.backgroundColor),
+      });
+      await renderPageElements(pdfPage, scaled, ox, oy, mediaH);
+      return;
+    }
     const titleFont = pickFont(fonts, settings.headingFont, 500, false);
     const bodyFont = pickFont(fonts, settings.bodyFont, 400, false);
     const textColor = hexToRgb(cover.textColor);
@@ -948,6 +1152,18 @@ export async function exportAlbumToPdf(
 
   const renderCoverBack = async (pdfPage: PDFPage, ox: number, oy: number, wMm: number, hMm: number, mediaH: number) => {
     const cover = project.cover;
+    if (cover.backPage) {
+      const scaled = scalePageElementsToTrim(cover.backPage, wMm, hMm);
+      pdfPage.drawRectangle({
+        x: mmToPt(ox),
+        y: mmToPt(mediaH - (oy + hMm)),
+        width: mmToPt(wMm),
+        height: mmToPt(hMm),
+        color: hexToRgb(scaled.background || cover.backgroundColor),
+      });
+      await renderPageElements(pdfPage, scaled, ox, oy, mediaH);
+      return;
+    }
     const titleFont = pickFont(fonts, settings.headingFont, 500, false);
     const bodyFont = pickFont(fonts, settings.bodyFont, 400, true);
     const textColor = hexToRgb(cover.textColor);
@@ -1039,19 +1255,34 @@ export async function exportAlbumToPdf(
     page.setTrimBox(mmToPt(wrapBleed), mmToPt(wrapBleed), mmToPt(totalTrimW), mmToPt(hMm));
     page.drawRectangle({ x: 0, y: 0, width: mmToPt(mediaW), height: mmToPt(mediaH), color: hexToRgb(project.cover.backgroundColor) });
 
-    // Spine text rotated along spine
-    const spineText = sanitizePdfText(project.cover.spineText || project.cover.title || project.name);
+    // Spine background & rotated text
+    const spineCfg = project.cover.spine;
+    const spineBg = spineCfg?.backgroundColor || project.cover.backgroundColor;
+    if (spineBg) {
+      page.drawRectangle({
+        x: mmToPt(wrapBleed + wMm),
+        y: 0,
+        width: mmToPt(spineMm),
+        height: mmToPt(mediaH),
+        color: hexToRgb(spineBg),
+      });
+    }
+    const spineText = sanitizePdfText(spineCfg?.text ?? project.cover.spineText ?? project.cover.title ?? project.name);
     if (spineMm >= 6 && spineText) {
-      const f = pickFont(fonts, settings.headingFont, 500, false);
-      const sz = Math.min(11, spineMm * 0.55);
+      const f = pickFont(fonts, spineCfg?.fontFamily || settings.headingFont, 500, false);
+      const maxSz = Math.min(spineCfg?.fontSizePt ?? 10, spineMm * 0.58);
+      const sz = Math.max(5, maxSz);
       const tw = f.widthOfTextAtSize(spineText, sz);
+      const bottomUp = spineCfg?.direction === 'bottom-up';
       page.drawText(spineText, {
-        x: mmToPt(wrapBleed + wMm + spineMm / 2) + sz * 0.35,
-        y: mmToPt(mediaH / 2) + tw / 2,
+        x: bottomUp
+          ? mmToPt(wrapBleed + wMm + spineMm / 2) - sz * 0.32
+          : mmToPt(wrapBleed + wMm + spineMm / 2) + sz * 0.32,
+        y: bottomUp ? mmToPt(mediaH / 2) - tw / 2 : mmToPt(mediaH / 2) + tw / 2,
         size: sz,
         font: f,
-        color: hexToRgb(project.cover.textColor),
-        rotate: degrees(-90),
+        color: hexToRgb(spineCfg?.color || project.cover.textColor),
+        rotate: degrees(bottomUp ? 90 : -90),
       });
     }
 
@@ -1189,18 +1420,56 @@ export async function exportSinglePageAsImage(
       const blob = await getOriginalBlob(asset.id);
       if (!blob) continue;
       const bitmap = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+      const padPx = el.style.framePaddingMm ? Math.max(0, el.style.framePaddingMm * pxPerMm) : 0;
+      const borderPx = el.style.borderWidthMm && el.style.borderWidthMm > 0 ? Math.max(1, el.style.borderWidthMm * pxPerMm) : 0;
+      const frameBg = el.style.frameBackgroundColor && el.style.frameBackgroundColor !== 'transparent'
+        ? el.style.frameBackgroundColor
+        : null;
       ctx.save();
       ctx.translate(x + w / 2, y + h / 2);
       if (el.rotationDeg) ctx.rotate((el.rotationDeg * Math.PI) / 180);
       ctx.globalAlpha = el.style.opacity ?? 1;
+      if (el.style.shadow) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(17,19,21,0.14)';
+        ctx.fillRect(-w / 2 + 4, -h / 2 + 6, w, h);
+        ctx.restore();
+      }
+      if (frameBg) {
+        ctx.fillStyle = frameBg;
+        ctx.fillRect(-w / 2, -h / 2, w, h);
+      }
+      const iw = Math.max(2, w - padPx * 2);
+      const ih = Math.max(2, h - padPx * 2);
       if (el.crop) {
         const sx = el.crop.x * bitmap.width;
         const sy = el.crop.y * bitmap.height;
         const sw = el.crop.w * bitmap.width;
         const sh = el.crop.h * bitmap.height;
-        ctx.drawImage(bitmap, sx, sy, sw, sh, -w / 2, -h / 2, w, h);
+        ctx.drawImage(bitmap, sx, sy, sw, sh, -iw / 2, -ih / 2, iw, ih);
       } else {
-        ctx.drawImage(bitmap, -w / 2, -h / 2, w, h);
+        ctx.drawImage(bitmap, -iw / 2, -ih / 2, iw, ih);
+      }
+      if (borderPx > 0) {
+        ctx.strokeStyle = el.style.borderColor || '#CBD0D8';
+        ctx.lineWidth = borderPx;
+        if (el.style.borderStyle === 'dashed') ctx.setLineDash([borderPx * 3 + 4, borderPx * 2 + 3]);
+        else if (el.style.borderStyle === 'dotted') ctx.setLineDash([Math.max(1, borderPx), Math.max(2, borderPx * 2)]);
+        ctx.strokeRect(-w / 2, -h / 2, w, h);
+        ctx.setLineDash([]);
+        if (el.style.borderStyle === 'double') {
+          const gap = Math.max(3, borderPx * 0.65);
+          ctx.lineWidth = Math.max(1, borderPx * 0.35);
+          ctx.strokeRect(-w / 2 + gap, -h / 2 + gap, w - gap * 2, h - gap * 2);
+        }
+      }
+      if (el.style.cornerOrnament) {
+        const cs = Math.max(10, 3.8 * pxPerMm);
+        ctx.fillStyle = el.style.borderColor && el.style.borderColor !== '#CBD0D8' ? el.style.borderColor : '#23201B';
+        ctx.beginPath(); ctx.moveTo(-w / 2, -h / 2); ctx.lineTo(-w / 2 + cs, -h / 2); ctx.lineTo(-w / 2, -h / 2 + cs); ctx.closePath(); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(w / 2, -h / 2); ctx.lineTo(w / 2 - cs, -h / 2); ctx.lineTo(w / 2, -h / 2 + cs); ctx.closePath(); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(-w / 2, h / 2); ctx.lineTo(-w / 2 + cs, h / 2); ctx.lineTo(-w / 2, h / 2 - cs); ctx.closePath(); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(w / 2, h / 2); ctx.lineTo(w / 2 - cs, h / 2); ctx.lineTo(w / 2, h / 2 - cs); ctx.closePath(); ctx.fill();
       }
       ctx.restore();
       bitmap.close();
@@ -1221,7 +1490,51 @@ export async function exportSinglePageAsImage(
     }
   }
 
-  if (project.settings.showPageNumbers && page.kind === 'content') {
+  // Page border frame overlay for raster export
+  if (page.frame && page.frame.style !== 'none' && page.frame.widthMm > 0) {
+    const f = page.frame;
+    const lw = Math.max(1, f.widthMm * pxPerMm);
+    const ins = Math.max(0, f.insetMm * pxPerMm);
+    ctx.save();
+    ctx.strokeStyle = f.color || '#111315';
+    ctx.fillStyle = f.color || '#111315';
+    ctx.lineWidth = lw;
+    if (f.style === 'thick-mat') {
+      ctx.strokeRect(lw / 2, lw / 2, wPx - lw, hPx - lw);
+    } else if (f.style === 'dashed') {
+      ctx.setLineDash([lw * 4 + 4, lw * 2.5 + 3]);
+      ctx.strokeRect(ins, ins, wPx - ins * 2, hPx - ins * 2);
+      ctx.setLineDash([]);
+    } else if (f.style === 'double') {
+      const gap = Math.max(4, 1.8 * pxPerMm);
+      ctx.strokeRect(ins, ins, wPx - ins * 2, hPx - ins * 2);
+      ctx.lineWidth = Math.max(1, lw * 0.65);
+      ctx.strokeRect(ins + gap, ins + gap, wPx - (ins + gap) * 2, hPx - (ins + gap) * 2);
+    } else if (f.style === 'corners') {
+      const arm = Math.max(16, Math.min(wPx, hPx) * 0.085);
+      ctx.beginPath();
+      ctx.moveTo(ins, ins + arm); ctx.lineTo(ins, ins); ctx.lineTo(ins + arm, ins);
+      ctx.moveTo(wPx - ins - arm, ins); ctx.lineTo(wPx - ins, ins); ctx.lineTo(wPx - ins, ins + arm);
+      ctx.moveTo(ins, hPx - ins - arm); ctx.lineTo(ins, hPx - ins); ctx.lineTo(ins + arm, hPx - ins);
+      ctx.moveTo(wPx - ins - arm, hPx - ins); ctx.lineTo(wPx - ins, hPx - ins); ctx.lineTo(wPx - ins, hPx - ins - arm);
+      ctx.stroke();
+    } else if (f.style === 'ornate') {
+      const gap = Math.max(4, 1.5 * pxPerMm);
+      const sq = Math.max(6, 2.6 * pxPerMm);
+      ctx.strokeRect(ins, ins, wPx - ins * 2, hPx - ins * 2);
+      ctx.lineWidth = Math.max(1, lw * 0.55);
+      ctx.strokeRect(ins + gap, ins + gap, wPx - (ins + gap) * 2, hPx - (ins + gap) * 2);
+      ctx.fillRect(ins, ins, sq, sq);
+      ctx.fillRect(wPx - ins - sq, ins, sq, sq);
+      ctx.fillRect(ins, hPx - ins - sq, sq, sq);
+      ctx.fillRect(wPx - ins - sq, hPx - ins - sq, sq, sq);
+    } else {
+      ctx.strokeRect(ins, ins, wPx - ins * 2, hPx - ins * 2);
+    }
+    ctx.restore();
+  }
+
+  if (project.settings.showPageNumbers && page.kind === 'content' && !page.fullBleed) {
     const isRight = pageNumber % 2 === 1;
     const pxSize = (8 * 25.4 / 72) * pxPerMm;
     ctx.save();

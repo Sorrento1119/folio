@@ -1099,3 +1099,206 @@ export function solveBestPageLayout(
   layoutCache.set(cacheKey, best.res);
   return best.res;
 }
+
+// --- Zero-Whitespace Full-Bleed Mosaic Solver ---
+// Partitions 100% of [0..W] x [0..H] edge-to-edge with optional uniform border gapMm.
+// Uses aspect-aware proportional splits to minimize cropping across portrait & landscape mixes.
+function computeNodeEstimatedAr(node: SlicingNode): number {
+  if (node.kind === 'leaf') return node.aspectRatio;
+  const la = computeNodeEstimatedAr(node.left);
+  const ra = computeNodeEstimatedAr(node.right);
+  if (node.cut === 'V') return la + ra;
+  return 1 / (1 / Math.max(0.05, la) + 1 / Math.max(0.05, ra));
+}
+
+function layoutTreeFullBleed(
+  root: SlicingNode,
+  W: number,
+  H: number,
+  gapMm: number,
+  minPhotoSizeMm: number,
+  previousPageSignature?: string | null
+): SlicingResult | null {
+  if (W <= 2 || H <= 2) return null;
+  const rects: PlacedRect[] = [];
+  let cropCost = 0;
+  let minDimMm = Number.POSITIVE_INFINITY;
+  let lowestPpi = Number.POSITIVE_INFINITY;
+  let valid = true;
+
+  const walk = (node: SlicingNode, x: number, y: number, w: number, h: number) => {
+    if (!valid) return;
+    if (w <= 1 || h <= 1) {
+      valid = false;
+      return;
+    }
+    if (node.kind === 'leaf') {
+      const slotAr = w / Math.max(0.5, h);
+      const imgAr = Math.max(0.05, node.aspectRatio);
+      const ratioErr = Math.abs(Math.log(slotAr / imgAr));
+      // Strong penalty for extreme cropping (>2.2x aspect mismatch)
+      cropCost += ratioErr * ratioErr * 6.5 + (ratioErr > 0.75 ? (ratioErr - 0.75) * 8.0 : 0);
+
+      // Compute effective PPI after cover crop
+      const cropW = imgAr > slotAr ? (slotAr / imgAr) : 1;
+      const cropH = imgAr > slotAr ? 1 : (imgAr / slotAr);
+      const ppiW = (node.orientedWidthPx * cropW) / (w / 25.4);
+      const ppiH = (node.orientedHeightPx * cropH) / (h / 25.4);
+      const effectivePpi = Math.min(ppiW, ppiH);
+
+      const minSide = Math.min(w, h);
+      if (minSide < minDimMm) minDimMm = minSide;
+      if (effectivePpi < lowestPpi) lowestPpi = effectivePpi;
+      if (minSide < minPhotoSizeMm * 0.5) {
+        cropCost += ((minPhotoSizeMm * 0.5 - minSide) / Math.max(1, minPhotoSizeMm)) * 12;
+      }
+
+      rects.push({
+        photoIndex: node.photoIndex,
+        assetId: node.assetId,
+        xMm: x,
+        yMm: y,
+        widthMm: w,
+        heightMm: h,
+        captionReserveMm: 0,
+        effectivePpi,
+      });
+      return;
+    }
+
+    const la = computeNodeEstimatedAr(node.left);
+    const ra = computeNodeEstimatedAr(node.right);
+
+    if (node.cut === 'V') {
+      const availW = w - gapMm;
+      if (availW <= 2) {
+        valid = false;
+        return;
+      }
+      // Allocate width proportionally to estimated aspect ratio, clamped so no sliver emerges
+      const rawFrac = la / Math.max(0.05, la + ra);
+      const frac = Math.max(0.18, Math.min(0.82, rawFrac));
+      const lw = availW * frac;
+      const rw = availW - lw;
+      walk(node.left, x, y, lw, h);
+      walk(node.right, x + lw + gapMm, y, rw, h);
+    } else {
+      const availH = h - gapMm;
+      if (availH <= 2) {
+        valid = false;
+        return;
+      }
+      // Stacked children share width, so height is proportional to 1 / aspectRatio
+      const lInv = 1 / Math.max(0.05, la);
+      const rInv = 1 / Math.max(0.05, ra);
+      const rawFrac = lInv / Math.max(0.05, lInv + rInv);
+      const frac = Math.max(0.18, Math.min(0.82, rawFrac));
+      const lh = availH * frac;
+      const rh = availH - lh;
+      walk(node.left, x, y, w, lh);
+      walk(node.right, x, y + lh + gapMm, w, rh);
+    }
+  };
+
+  walk(root, 0, 0, W, H);
+  if (!valid || rects.length === 0) return null;
+
+  const sig = treeSignature(root);
+  const shapeSig = sig.replace(/\d+/g, 'x');
+  const prevShapeSig = previousPageSignature ? previousPageSignature.replace(/\d+/g, 'x') : null;
+  const repetitionCost = prevShapeSig && shapeSig === prevShapeSig ? 0.35 : 0;
+
+  return {
+    rects,
+    usedWidthMm: W,
+    usedHeightMm: H,
+    coverageRatio: 1.0,
+    totalCost: cropCost + repetitionCost,
+    sizeCost: 0,
+    emptySpaceCost: 0,
+    edgeWasteCost: 0,
+    balanceCost: 0,
+    readingOrderCost: 0,
+    lowResCost: 0,
+    repetitionCost,
+    minDimMm: Number.isFinite(minDimMm) ? minDimMm : 0,
+    lowestPpi: Number.isFinite(lowestPpi) ? lowestPpi : 300,
+    signature: sig,
+  };
+}
+
+export function solveFullBleedMosaicLayout(
+  assets: PhotoAsset[],
+  options: {
+    usableWidthMm: number;
+    usableHeightMm: number;
+    gapMm: number;
+    minPhotoSizeMm: number;
+    seed: number;
+    previousPageSignature?: string | null;
+    templateOverride?: string | null;
+  }
+): SlicingResult | null {
+  if (assets.length === 0) return null;
+  const { usableWidthMm: W, usableHeightMm: H, gapMm, minPhotoSizeMm, seed, previousPageSignature, templateOverride } = options;
+  const leaves = makeLeaves(assets, 0);
+
+  if (leaves.length === 1) {
+    return layoutTreeFullBleed(leaves[0], W, H, gapMm, minPhotoSizeMm, previousPageSignature);
+  }
+
+  if (templateOverride && templateOverride !== 'auto') {
+    const tTree = buildTemplateTree(assets, templateOverride, 0);
+    const tRes = layoutTreeFullBleed(tTree, W, H, gapMm, minPhotoSizeMm, previousPageSignature);
+    if (tRes) return tRes;
+  }
+
+  const candidates = buildDiverseCandidateTrees(leaves, W, H, gapMm, true);
+  const rand = createSeededRandom(seed);
+  // Add a few aspect-aware random variations for larger pages
+  for (let i = 0; i < 16; i++) {
+    const shuffled = [...leaves];
+    if (rand() < 0.5) {
+      const a = Math.floor(rand() * shuffled.length);
+      const b = Math.floor(rand() * shuffled.length);
+      if (a !== b) {
+        const tmp = shuffled[a];
+        shuffled[a] = shuffled[b];
+        shuffled[b] = tmp;
+      }
+    }
+    candidates.push(buildRandomTree(shuffled, rand));
+  }
+
+  const seen = new Set<string>();
+  let best: SlicingResult | null = null;
+  for (const tree of candidates) {
+    const sig = treeSignature(tree);
+    if (seen.has(sig)) continue;
+    seen.add(sig);
+    const res = layoutTreeFullBleed(tree, W, H, gapMm, minPhotoSizeMm, previousPageSignature);
+    if (!res) continue;
+    if (!best || res.totalCost < best.totalCost) best = res;
+  }
+
+  // Brief local mutation polish to minimize cropping further
+  if (best && leaves.length >= 3) {
+    let baseTree = candidates[0];
+    for (const c of candidates) {
+      if (treeSignature(c) === best.signature) {
+        baseTree = c;
+        break;
+      }
+    }
+    for (let step = 0; step < 30; step++) {
+      const mutated = mutateTree(baseTree, rand);
+      const res = layoutTreeFullBleed(mutated, W, H, gapMm, minPhotoSizeMm, previousPageSignature);
+      if (res && res.totalCost < best.totalCost) {
+        best = res;
+        baseTree = mutated;
+      }
+    }
+  }
+
+  return best;
+}

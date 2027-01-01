@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  BookOpen,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -47,6 +48,7 @@ import type {
   CoverConfig,
   LayoutTelemetry,
   PageElement,
+  PageFrameConfig,
   PhotoAsset,
   ProjectSummary,
   ToastItem,
@@ -83,6 +85,7 @@ import {
 } from './engine/folderHierarchy';
 import type { LayoutWorkerResponse } from './engine/layout.worker';
 import {
+  adjustPagePhotoCount,
   buildDividerPage,
   composeSinglePage,
   generateAlbumPages,
@@ -91,6 +94,7 @@ import {
   reapplyThemeToPage,
   regenerateSingleChapter,
   regenerateSinglePage,
+  scalePageElementsToTrim,
   syncChapterTextIntoPages,
 } from './engine/pagination';
 import { DEFAULT_ALBUM_SETTINGS, createDefaultCover } from './engine/themes';
@@ -99,7 +103,8 @@ import { hydrateCustomFonts, loadGoogleFont } from './engine/fontManager';
 import { initNativePlatform, isNativePlatform, saveBinaryFile, shareBinaryFile } from './engine/platform';
 import { useThemeMode } from './engine/themeMode';
 import { AssetThumb } from './components/AssetThumb';
-import { CoverStudio } from './components/CoverStudio';
+import { CoverWorkspace } from './components/CoverWorkspace';
+import { PageFrameOverlay } from './components/PageFrameOverlay';
 import { DashboardHome } from './components/DashboardHome';
 import { ExportModal } from './components/ExportModal';
 import { FolderImportModal, type FolderImportConfirmOptions } from './components/FolderImportModal';
@@ -200,8 +205,8 @@ export default function App() {
   const [past, setPast] = useState<AlbumProject[]>([]);
   const [future, setFuture] = useState<AlbumProject[]>([]);
 
-  // Studio workspace mode (Editor first; Library is the resource manager)
-  const [workspace, setWorkspace] = useState<'library' | 'editor'>('editor');
+  // Studio workspace mode (Editor first; Library is the resource manager; Cover is the connected cover workspace)
+  const [workspace, setWorkspace] = useState<'library' | 'editor' | 'cover'>('editor');
   const [selectedAssetIds, setSelectedAssetIds] = useState<Set<string>>(new Set());
   const [libraryScope, setLibraryScope] = useState<LibraryScope>({ kind: 'all' });
   const [trayScopeMode, setTrayScopeMode] = useState<PhotoScopeMode>('auto');
@@ -276,7 +281,6 @@ export default function App() {
   const [showWizard, setShowWizard] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
-  const [showCover, setShowCover] = useState(false);
   const [showExport, setShowExport] = useState(false);
   const [showProjects, setShowProjects] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
@@ -1532,6 +1536,53 @@ export default function App() {
         pages: prev.pages.map((p) => (p.id === pageId ? rebuilt : p)),
       }));
       notify('success', templateId ? `Applied "${templateId}" layout` : 'Auto-adjusted page layout');
+    },
+    [project, assetMap, commitProject, notify]
+  );
+
+  const handleAdjustPagePhotoCount = useCallback(
+    (pageId: string, targetCount: number) => {
+      if (!project) return;
+      const result = adjustPagePhotoCount(
+        project.pages,
+        project.chapters,
+        pageId,
+        targetCount,
+        assetMap,
+        project.settings
+      );
+      if (result.direction === 'none') {
+        if (result.reason) notify('info', result.reason);
+        return;
+      }
+      commitProject((prev) => {
+        const res = adjustPagePhotoCount(
+          prev.pages,
+          prev.chapters,
+          pageId,
+          targetCount,
+          assetMap,
+          prev.settings
+        );
+        return res.direction === 'none' ? prev : { ...prev, pages: res.pages };
+      });
+      setSelectedElementId(null);
+      setActivePageIndex(result.activePageIndex);
+      if (result.direction === 'increase') {
+        const removedNote = result.removedPages > 0 ? ` · removed ${result.removedPages} empty page${result.removedPages > 1 ? 's' : ''}` : '';
+        notify(
+          'success',
+          `Now ${result.actualCount} photo${result.actualCount === 1 ? '' : 's'} on page`,
+          `Pulled ${result.movedCount} from next page${removedNote}${result.clamped ? ' (max available)' : ''}`
+        );
+      } else {
+        const dest = result.createdPage ? 'a new page' : 'next page';
+        notify(
+          'success',
+          `Now ${result.actualCount} photo${result.actualCount === 1 ? '' : 's'} on page`,
+          `Moved ${result.movedCount} to ${dest}${result.clamped ? ' (min 1 required)' : ''}`
+        );
+      }
     },
     [project, assetMap, commitProject, notify]
   );
@@ -3066,9 +3117,19 @@ export default function App() {
   const handleLiveSettingsChange = useCallback((nextSettings: AlbumSettings) => {
     setProject((prev) => {
       if (!prev) return prev;
+      const nextCover: CoverConfig = {
+        ...prev.cover,
+        frontPage: prev.cover.frontPage
+          ? scalePageElementsToTrim(prev.cover.frontPage, nextSettings.trimWidthMm, nextSettings.trimHeightMm)
+          : prev.cover.frontPage,
+        backPage: prev.cover.backPage
+          ? scalePageElementsToTrim(prev.cover.backPage, nextSettings.trimWidthMm, nextSettings.trimHeightMm)
+          : prev.cover.backPage,
+      };
       return {
         ...prev,
         settings: nextSettings,
+        cover: nextCover,
         pages: prev.pages.map((p) => {
           const ch = prev.chapters.find((c) => c.id === p.chapterId) ?? null;
           return reapplyThemeToPage(p, ch, prev.settings, nextSettings);
@@ -3080,9 +3141,19 @@ export default function App() {
   const handleApplySettings = useCallback(
     (nextSettings: AlbumSettings, rebuildLayout: boolean) => {
       if (!project) return;
+      const nextCover: CoverConfig = {
+        ...project.cover,
+        frontPage: project.cover.frontPage
+          ? scalePageElementsToTrim(project.cover.frontPage, nextSettings.trimWidthMm, nextSettings.trimHeightMm)
+          : project.cover.frontPage,
+        backPage: project.cover.backPage
+          ? scalePageElementsToTrim(project.cover.backPage, nextSettings.trimWidthMm, nextSettings.trimHeightMm)
+          : project.cover.backPage,
+      };
       const updatedProj: AlbumProject = {
         ...project,
         settings: nextSettings,
+        cover: nextCover,
         pages: project.pages.map((p) => {
           const ch = project.chapters.find((c) => c.id === p.chapterId) ?? null;
           return reapplyThemeToPage(p, ch, project.settings, nextSettings);
@@ -3101,20 +3172,164 @@ export default function App() {
   );
 
   const handleUpdateCover = useCallback(
-    (patch: Partial<CoverConfig>) => {
-      setProject((prev) => {
-        if (!prev) return prev;
-        return {
-          ...prev,
-          revisionId: prev.revisionId + 1,
-          updatedAt: Date.now(),
-          cover: { ...prev.cover, ...patch },
-          name: patch.title !== undefined && patch.title.trim() ? patch.title : prev.name,
-        };
-      });
+    (patch: Partial<CoverConfig>, commit = true) => {
+      commitProject((prev) => ({
+        ...prev,
+        cover: { ...prev.cover, ...patch },
+        name: patch.title !== undefined && patch.title.trim() ? patch.title : prev.name,
+      }), commit);
     },
-    []
+    [commitProject]
   );
+
+  const handleApplyFrameToPage = useCallback(
+    (pageId: string, style: PageElement['style']) => {
+      const frameStyle: PageElement['style'] = {
+        borderColor: style.borderColor,
+        borderWidthMm: style.borderWidthMm,
+        borderRadiusMm: style.borderRadiusMm,
+        borderStyle: style.borderStyle,
+        framePreset: style.framePreset,
+        framePaddingMm: style.framePaddingMm,
+        frameBackgroundColor: style.frameBackgroundColor,
+        cornerOrnament: style.cornerOrnament,
+        shadow: style.shadow,
+      };
+      commitProject((prev) => ({
+        ...prev,
+        pages: prev.pages.map((p) =>
+          p.id === pageId
+            ? {
+                ...p,
+                elements: p.elements.map((el) =>
+                  el.type === 'photo' ? { ...el, style: { ...el.style, ...frameStyle } } : el
+                ),
+              }
+            : p
+        ),
+      }));
+      notify('success', 'Photo frame applied to all photos on page');
+    },
+    [commitProject, notify]
+  );
+
+  const handleApplyFrameToAllPhotos = useCallback(
+    (style: PageElement['style']) => {
+      const frameStyle: PageElement['style'] = {
+        borderColor: style.borderColor,
+        borderWidthMm: style.borderWidthMm,
+        borderRadiusMm: style.borderRadiusMm,
+        borderStyle: style.borderStyle,
+        framePreset: style.framePreset,
+        framePaddingMm: style.framePaddingMm,
+        frameBackgroundColor: style.frameBackgroundColor,
+        cornerOrnament: style.cornerOrnament,
+        shadow: style.shadow,
+      };
+      commitProject((prev) => ({
+        ...prev,
+        settings: { ...prev.settings, defaultPhotoFrame: style.framePreset ?? 'none' },
+        pages: prev.pages.map((p) => ({
+          ...p,
+          elements: p.elements.map((el) =>
+            el.type === 'photo' ? { ...el, style: { ...el.style, ...frameStyle } } : el
+          ),
+        })),
+      }));
+      notify('success', 'Photo frame applied across entire album');
+    },
+    [commitProject, notify]
+  );
+
+  const handleApplyPageFrameToAll = useCallback(
+    (frame: PageFrameConfig | null) => {
+      commitProject((prev) => ({
+        ...prev,
+        settings: { ...prev.settings, pageFrame: frame },
+        pages: prev.pages.map((p) => (p.locked ? p : { ...p, frame })),
+      }));
+      notify('success', frame ? 'Page border frame applied to all pages' : 'Page border frames cleared');
+    },
+    [commitProject, notify]
+  );
+
+  const handleTogglePageFullBleed = useCallback(
+    (pageId: string, fullBleed: boolean, gapMm?: number) => {
+      if (!project) return;
+      const idx = project.pages.findIndex((p) => p.id === pageId);
+      if (idx === -1) return;
+      const page = project.pages[idx];
+      if (page.locked) {
+        notify('warning', 'Page is locked', 'Unlock the page to change layout mode.');
+        return;
+      }
+      const ch = project.chapters.find((c) => c.id === page.chapterId) ?? null;
+      const effectiveSettings = gapMm !== undefined ? { ...project.settings, photoGapMm: gapMm } : project.settings;
+      const updatedPage: AlbumPage = { ...page, fullBleed };
+      const rebuilt = regenerateSinglePage(
+        updatedPage,
+        ch,
+        idx + 1,
+        assetMap,
+        { ...effectiveSettings, layoutDensity: fullBleed ? 'full-bleed' : effectiveSettings.layoutDensity === 'full-bleed' ? 'balanced' : effectiveSettings.layoutDensity },
+        page.layoutSeed + 17,
+        fullBleed ? 'auto' : page.templateId ?? 'auto'
+      );
+      commitProject((prev) => ({
+        ...prev,
+        settings: gapMm !== undefined ? { ...prev.settings, photoGapMm: gapMm } : prev.settings,
+        pages: prev.pages.map((p) => (p.id === pageId ? { ...rebuilt, fullBleed } : p)),
+      }));
+      notify('success', fullBleed ? 'Full-bleed mode enabled on page' : 'Standard margin layout restored');
+    },
+    [project, assetMap, commitProject, notify]
+  );
+
+  const handleUpdateFullBleedBorder = useCallback(
+    (gapMm: number, outerBorder: boolean, color: string) => {
+      if (!project) return;
+      const nextSettings: AlbumSettings = {
+        ...project.settings,
+        photoGapMm: gapMm,
+        fullBleedOuterBorder: outerBorder,
+        fullBleedBorderColor: color,
+      };
+      commitProject((prev) => ({
+        ...prev,
+        settings: nextSettings,
+        pages: prev.pages.map((p, idx) => {
+          if (!p.fullBleed || p.locked || p.kind !== 'content') return p;
+          const ch = prev.chapters.find((c) => c.id === p.chapterId) ?? null;
+          const rebuilt = regenerateSinglePage(p, ch, idx + 1, assetMap, nextSettings, p.layoutSeed, 'auto');
+          return { ...rebuilt, fullBleed: true, background: color || prev.settings.backgroundColor };
+        }),
+      }), false);
+    },
+    [project, assetMap, commitProject]
+  );
+
+  const handleToggleAlbumFullBleed = useCallback(() => {
+    if (!project) return;
+    const enabling = project.settings.layoutDensity !== 'full-bleed';
+    const nextSettings: AlbumSettings = {
+      ...project.settings,
+      layoutDensity: enabling ? 'full-bleed' : 'balanced',
+      photoGapMm: enabling ? 0 : 4,
+    };
+    const updatedProj: AlbumProject = {
+      ...project,
+      settings: nextSettings,
+    };
+    commitProject(() => updatedProj);
+    if (assets.length > 0) {
+      runLayoutSolver(updatedProj, assets, false);
+    }
+    notify(
+      'success',
+      enabling ? 'Full-bleed mode enabled across album' : 'Balanced margin layout restored',
+      enabling ? 'Zero whitespace — adjust border gap in Inspector or Layout settings.' : undefined
+    );
+  }, [project, assets, commitProject, runLayoutSolver, notify]);
 
   // Return to Dashboard Home (flushes autosave first)
   const handleReturnHome = useCallback(async () => {
@@ -3716,8 +3931,6 @@ export default function App() {
           setShowWizard(false);
         } else if (showShortcuts) {
           setShowShortcuts(false);
-        } else if (showCover) {
-          setShowCover(false);
         } else if (showSettings) {
           setShowSettings(false);
         } else if (showExport) {
@@ -3824,7 +4037,7 @@ export default function App() {
       }
 
       // Ignore single-key shortcuts while any modal is open
-      if (showPreview || showWizard || showShortcuts || showCover || showSettings || showExport || showProjects) return;
+      if (showPreview || showWizard || showShortcuts || showSettings || showExport || showProjects) return;
 
       // Workspace switch & full-screen preview
       if (e.key === '1') {
@@ -3835,6 +4048,11 @@ export default function App() {
       if (e.key === '2') {
         setWorkspace('editor');
         notify('info', 'Switched to Editor', undefined, 1200);
+        return;
+      }
+      if (e.key === '3') {
+        setWorkspace('cover');
+        notify('info', 'Switched to Cover Studio', undefined, 1200);
         return;
       }
       if (key === 'p' && project) {
@@ -3964,7 +4182,6 @@ export default function App() {
     showPreview,
     showWizard,
     showShortcuts,
-    showCover,
     showSettings,
     showExport,
     showProjects,
@@ -4112,7 +4329,7 @@ export default function App() {
           { id: 'dup-pg', label: 'Duplicate current page', separatorBefore: true, disabled: !curPage, onSelect: () => curPage && handleDuplicatePage(curPage.id) },
           { id: 'lock-pg', label: curPage?.locked ? 'Unlock current page' : 'Lock current page', disabled: !curPage, onSelect: () => curPage && handleUpdatePage(curPage.id, { locked: !curPage.locked }) },
           { id: 'del-pg', label: 'Delete current page', danger: true, disabled: !curPage, onSelect: () => curPage && handleDeletePage(curPage.id) },
-          { id: 'cover', label: 'Cover designer...', separatorBefore: true, onSelect: () => setShowCover(true) },
+          { id: 'cover', label: 'Cover workspace', shortcut: '3', separatorBefore: true, onSelect: () => setWorkspace('cover') },
         ],
       },
       {
@@ -4127,6 +4344,20 @@ export default function App() {
           { id: 'auto-chapter', label: 'Auto-adjust current chapter', disabled: !activeChapter || activeChapter.locked, onSelect: () => handleAutoAdjustScope('chapter') },
           { id: 'auto-all', label: 'Auto-adjust entire album (unlocked)', separatorBefore: true, disabled: assets.length === 0 || isSolving, onSelect: () => handleAutoAdjustScope('album') },
           { id: 'rebuild', label: 'Rebuild entire album layout', disabled: assets.length === 0 || isSolving, onSelect: () => handleAutoAdjustScope('rebuild') },
+          {
+            id: 'full-bleed-mode',
+            label: 'Full-bleed mode (no whitespace)',
+            checked: project.settings.layoutDensity === 'full-bleed',
+            separatorBefore: true,
+            disabled: assets.length === 0 || isSolving,
+            onSelect: handleToggleAlbumFullBleed,
+          },
+          {
+            id: 'page-full-bleed',
+            label: curPage?.fullBleed ? 'Restore standard margins on page' : 'Make current page full bleed',
+            disabled: !curPage || curPage.locked || curPage.kind !== 'content',
+            onSelect: () => curPage && handleTogglePageFullBleed(curPage.id, !curPage.fullBleed, project.settings.photoGapMm),
+          },
           { id: 'guides', label: 'Show bleed & safe guides', shortcut: 'G', checked: showGuides, separatorBefore: true, onSelect: () => setShowGuides((v) => !v) },
         ],
       },
@@ -4136,6 +4367,7 @@ export default function App() {
         items: [
           { id: 'ws-lib', label: 'Media library', shortcut: '1', checked: workspace === 'library', onSelect: () => setWorkspace('library') },
           { id: 'ws-editor', label: 'Editor workspace', shortcut: '2', checked: workspace === 'editor', onSelect: () => setWorkspace('editor') },
+          { id: 'ws-cover', label: 'Cover workspace', shortcut: '3', checked: workspace === 'cover', onSelect: () => setWorkspace('cover') },
           { id: 'vm-single', label: 'Single page view', separatorBefore: true, checked: viewMode === 'single', onSelect: () => { setWorkspace('editor'); setViewMode('single'); } },
           { id: 'vm-spread', label: 'Spread view', checked: viewMode === 'spread', onSelect: () => { setWorkspace('editor'); setViewMode('spread'); } },
           { id: 'vm-over', label: 'Overview grid', checked: viewMode === 'overview', onSelect: () => { setWorkspace('editor'); setViewMode('overview'); } },
@@ -4197,6 +4429,8 @@ export default function App() {
     handleUpdatePage,
     handleDeletePage,
     handleRegeneratePage,
+    handleToggleAlbumFullBleed,
+    handleTogglePageFullBleed,
     runLayoutSolver,
     handleLoadTestDeck,
     handleStartTutorial,
@@ -4486,6 +4720,17 @@ export default function App() {
               {project.pages.length}
             </span>
           </button>
+          <button
+            type="button"
+            onClick={() => setWorkspace('cover')}
+            aria-current={workspace === 'cover' ? 'page' : undefined}
+            className={`btn-press inline-flex min-w-[88px] items-center justify-center gap-1.5 whitespace-nowrap rounded px-3 py-1 text-[12px] font-medium ${
+              workspace === 'cover' ? 'bg-white text-[#111315] shadow-xs' : 'text-[#4B525C] hover:text-[#111315]'
+            }`}
+          >
+            <BookOpen className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+            <span>Cover</span>
+          </button>
         </nav>
 
         {/* Zone 3: Focused primary actions */}
@@ -4539,6 +4784,16 @@ export default function App() {
             <Columns2 className="h-3.5 w-3.5" />
             Editor
           </button>
+          <button
+            type="button"
+            onClick={() => setWorkspace('cover')}
+            className={`btn-press flex flex-1 items-center justify-center gap-1.5 rounded px-2 py-1 text-[12px] font-medium ${
+              workspace === 'cover' ? 'bg-white text-[#111315] shadow-xs' : 'text-[#4B525C]'
+            }`}
+          >
+            <BookOpen className="h-3.5 w-3.5" />
+            Cover
+          </button>
         </div>
       </div>
 
@@ -4586,6 +4841,15 @@ export default function App() {
             onResetSidebar={() => resetPanel('libraryLeftWidth')}
           />
         </div>
+      ) : workspace === 'cover' ? (
+        <CoverWorkspace
+          project={project}
+          assets={assets}
+          assetMap={assetMap}
+          onUpdateCover={handleUpdateCover}
+          onOpenEditor={() => setWorkspace('editor')}
+          onNotify={(kind, msg, detail) => notify(kind, msg, detail)}
+        />
       ) : (
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
           {mobilePanel !== 'none' && mobilePanel !== 'menu' && (
@@ -5588,6 +5852,10 @@ export default function App() {
                             if (el.type === 'photo' && el.assetId) {
                               const a = assetMap.get(el.assetId);
                               if (!a) return null;
+                              const thumbBorderPx = el.style.borderWidthMm && el.style.borderWidthMm > 0
+                                ? Math.max(1, el.style.borderWidthMm * 0.55)
+                                : 0;
+                              const thumbPadPct = el.style.framePaddingMm ? Math.min(8, el.style.framePaddingMm * 0.4) : 0;
                               return (
                                 <div
                                   key={el.id}
@@ -5597,9 +5865,22 @@ export default function App() {
                                     top: `${(el.yMm / page.trimHeightMm) * 100}%`,
                                     width: `${(el.widthMm / page.trimWidthMm) * 100}%`,
                                     height: `${(el.heightMm / page.trimHeightMm) * 100}%`,
+                                    padding: thumbPadPct ? `${thumbPadPct}%` : undefined,
+                                    backgroundColor:
+                                      el.style.frameBackgroundColor && el.style.frameBackgroundColor !== 'transparent'
+                                        ? el.style.frameBackgroundColor
+                                        : undefined,
+                                    border: thumbBorderPx
+                                      ? `${thumbBorderPx}px ${el.style.borderStyle ?? 'solid'} ${el.style.borderColor || '#CBD0D8'}`
+                                      : undefined,
                                   }}
                                 >
-                                  <AssetThumb asset={a} fit="contain" className="h-full w-full" />
+                                  <AssetThumb
+                                    asset={a}
+                                    crop={el.crop}
+                                    fit={el.crop || el.fitMode === 'cover' ? 'cover' : 'contain'}
+                                    className="h-full w-full"
+                                  />
                                 </div>
                               );
                             }
@@ -5623,9 +5904,16 @@ export default function App() {
                             }
                             return null;
                           })}
+                          <PageFrameOverlay
+                            frame={page.frame}
+                            widthMm={page.trimWidthMm}
+                            heightMm={page.trimHeightMm}
+                            scalePxPerMm={0.55}
+                          />
                         </div>
                         <span className="mt-2 font-mono text-[11px] text-[#4B525C] tabular-nums">
                           Page {idx + 1}
+                          {page.fullBleed ? ' · Bleed' : ''}
                           {page.kind === 'divider' ? ' · Title' : ''}
                           {page.locked ? ' · Locked' : ''}
                         </span>
@@ -5899,6 +6187,12 @@ export default function App() {
               onSetCroppingElementId={setCroppingElementId}
               selectedPageCount={selectedPageIds.size}
               onAutoAdjustScope={handleAutoAdjustScope}
+              onApplyFrameToPage={handleApplyFrameToPage}
+              onApplyFrameToAllPhotos={handleApplyFrameToAllPhotos}
+              onApplyPageFrameToAll={handleApplyPageFrameToAll}
+              onTogglePageFullBleed={handleTogglePageFullBleed}
+              onUpdateFullBleedBorder={handleUpdateFullBleedBorder}
+              onAdjustPagePhotoCount={handleAdjustPagePhotoCount}
               onNotify={(kind, msg, detail) => notify(kind, msg, detail)}
             />
           </div>
@@ -6032,10 +6326,10 @@ export default function App() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => { setMobilePanel('none'); setShowCover(true); }}
+                  onClick={() => { setMobilePanel('none'); setWorkspace('cover'); }}
                   className="btn-press flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-[13px] font-medium text-[#111315] hover:bg-[#F1F2F5]"
                 >
-                  <Square className="h-4 w-4 text-[#4B525C]" strokeWidth={1.75} />
+                  <BookOpen className="h-4 w-4 text-[#4B525C]" strokeWidth={1.75} />
                   Cover studio
                 </button>
                 <button
@@ -6127,15 +6421,6 @@ export default function App() {
           onClose={() => setShowWizard(false)}
           onCreate={(res) => void handleCreateFromWizard(res)}
           onNotify={(kind, msg, detail) => notify(kind, msg, detail)}
-        />
-      )}
-
-      {showCover && (
-        <CoverStudio
-          project={project}
-          assets={assets}
-          onClose={() => setShowCover(false)}
-          onUpdateCover={handleUpdateCover}
         />
       )}
 

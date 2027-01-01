@@ -6,6 +6,7 @@ import {
   AlignRight,
   CheckCircle2,
   ChevronDown,
+  ChevronUp,
   Copy,
   Crop,
   Lock,
@@ -20,10 +21,14 @@ import {
 import type {
   AlbumPage,
   AlbumSettings,
+  BorderLineStyle,
   Chapter,
   ChapterSection,
   PageElement,
+  PageFrameConfig,
+  PageFrameStyle,
   PhotoAsset,
+  PhotoFramePresetId,
 } from '../types/photobook';
 import { computeElementEffectivePpi } from '../engine/pdfExport';
 import {
@@ -32,7 +37,12 @@ import {
   subscribeFontChanges,
 } from '../engine/fontManager';
 import { FontPickerModal } from './FontPicker';
-import { getLayoutDensityPreset } from '../engine/themes';
+import {
+  PAGE_FRAME_PRESETS,
+  PHOTO_FRAME_PRESETS,
+  getLayoutDensityPreset,
+  getPhotoFramePreset,
+} from '../engine/themes';
 import {
   getCropZoomFactor,
   getDefaultCoverCrop,
@@ -74,6 +84,12 @@ interface InspectorPanelProps {
   onSetCroppingElementId?: (elId: string | null) => void;
   selectedPageCount?: number;
   onAutoAdjustScope?: (scope: 'page' | 'selected' | 'chapter' | 'section' | 'album' | 'rebuild') => void;
+  onApplyFrameToPage?: (pageId: string, style: PageElement['style']) => void;
+  onApplyFrameToAllPhotos?: (style: PageElement['style']) => void;
+  onApplyPageFrameToAll?: (frame: PageFrameConfig | null) => void;
+  onTogglePageFullBleed?: (pageId: string, fullBleed: boolean, gapMm?: number) => void;
+  onUpdateFullBleedBorder?: (gapMm: number, outerBorder: boolean, color: string) => void;
+  onAdjustPagePhotoCount?: (pageId: string, targetCount: number) => void;
   onNotify?: (kind: 'success' | 'error' | 'info', msg: string, detail?: string) => void;
 }
 
@@ -206,11 +222,57 @@ export function InspectorPanel({
   onSetCroppingElementId,
   selectedPageCount = 0,
   onAutoAdjustScope,
+  onApplyFrameToPage,
+  onApplyFrameToAllPhotos,
+  onApplyPageFrameToAll,
+  onTogglePageFullBleed,
+  onUpdateFullBleedBorder,
+  onAdjustPagePhotoCount,
   onNotify,
 }: InspectorPanelProps) {
   const [availableFonts, setAvailableFonts] = useState<string[]>(() => getAllAvailableFontNames());
   const [showFontPicker, setShowFontPicker] = useState(false);
   const [showAutoMenu, setShowAutoMenu] = useState(false);
+
+  const activePhotoCount = activePage
+    ? activePage.elements.filter((e) => e.type === 'photo' && e.assetId).length
+    : 0;
+  const activeLockedPhotoCount = activePage
+    ? activePage.elements.filter((e) => e.type === 'photo' && e.assetId && e.locked).length
+    : 0;
+  const minPagePhotoCount = Math.max(1, activeLockedPhotoCount);
+  const followingAvailablePhotos = activePage
+    ? allPages
+        .slice(activePageIndex + 1)
+        .reduce(
+          (sum, p) =>
+            p.kind === 'content' && !p.locked
+              ? sum + p.elements.filter((e) => e.type === 'photo' && e.assetId && !e.locked).length
+              : sum,
+          0
+        )
+    : 0;
+  const maxPagePhotoCount = activePhotoCount + followingAvailablePhotos;
+  const [photoCountDraft, setPhotoCountDraft] = useState<string>(String(activePhotoCount));
+
+  useEffect(() => {
+    setPhotoCountDraft(String(activePhotoCount));
+  }, [activePage?.id, activePhotoCount]);
+
+  const commitPhotoCountDraft = (raw: string) => {
+    if (!activePage || !onAdjustPagePhotoCount) return;
+    const parsed = parseInt(raw.trim(), 10);
+    if (!Number.isFinite(parsed)) {
+      setPhotoCountDraft(String(activePhotoCount));
+      return;
+    }
+    const next = Math.max(0, parsed);
+    if (next === activePhotoCount) {
+      setPhotoCountDraft(String(activePhotoCount));
+      return;
+    }
+    onAdjustPagePhotoCount(activePage.id, next);
+  };
 
   useEffect(() => {
     return subscribeFontChanges(() => setAvailableFonts(getAllAvailableFontNames()));
@@ -731,11 +793,85 @@ export function InspectorPanel({
                 </select>
               </label>
 
-              {/* Frame Border & Corner Radius */}
+              {/* Frame Design & Border Presets */}
               <div className="space-y-3 border-t border-[#E2E5EA] pt-3">
-                <div className="grid grid-cols-[1fr_auto] gap-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold text-[#111315]">Frame design</span>
+                  {(selectedElement.style.framePreset && selectedElement.style.framePreset !== 'none') && (
+                    <button
+                      type="button"
+                      disabled={activePage.locked || selectedElement.locked}
+                      onClick={() => {
+                        const none = getPhotoFramePreset('none').style;
+                        onUpdateElement(
+                          activePage.id,
+                          selectedElement.id,
+                          { style: { ...selectedElement.style, ...none, framePreset: 'none' } },
+                          true
+                        );
+                        onNotify?.('info', 'Photo frame removed');
+                      }}
+                      className="text-[10.5px] font-medium text-[#1D4ED8] hover:underline"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  {PHOTO_FRAME_PRESETS.map((preset) => {
+                    const active = (selectedElement.style.framePreset ?? 'none') === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        disabled={activePage.locked || selectedElement.locked}
+                        onClick={() => {
+                          onUpdateElement(
+                            activePage.id,
+                            selectedElement.id,
+                            {
+                              style: {
+                                ...selectedElement.style,
+                                ...preset.style,
+                                framePreset: preset.id as PhotoFramePresetId,
+                              },
+                            },
+                            true
+                          );
+                          onNotify?.('info', `${preset.label} frame applied`);
+                        }}
+                        className={`btn-press flex items-center gap-2 rounded-md border px-2 py-1.5 text-left text-[10.5px] font-medium disabled:opacity-45 ${
+                          active
+                            ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
+                            : 'border-[#E2E5EA] bg-[#F7F8FA] text-[#4B525C] hover:border-[#CBD0D8] hover:text-[#111315]'
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="h-4 w-5 shrink-0 rounded-[1px]"
+                          style={{
+                            backgroundColor:
+                              preset.style.frameBackgroundColor && preset.style.frameBackgroundColor !== 'transparent'
+                                ? preset.style.frameBackgroundColor
+                                : '#E5E7EB',
+                            border:
+                              preset.style.borderWidthMm > 0
+                                ? `${preset.style.borderStyle === 'double' ? 3 : 1.5}px ${preset.style.borderStyle} ${preset.style.borderColor}`
+                                : '1px solid #CBD0D8',
+                            borderRadius: preset.style.borderRadiusMm > 0 ? 3 : 1,
+                            boxShadow: preset.style.shadow ? '0 2px 4px rgba(0,0,0,0.22)' : undefined,
+                          }}
+                        />
+                        <span className="truncate">{preset.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="grid grid-cols-[1fr_1fr_auto] gap-2">
                   <label className="block">
-                    <span className="text-[11px] font-medium text-[#4B525C]">Border width (mm)</span>
+                    <span className="text-[10.5px] font-medium text-[#4B525C]">Width (mm)</span>
                     <input
                       type="number"
                       min={0}
@@ -751,17 +887,44 @@ export function InspectorPanel({
                             style: {
                               ...selectedElement.style,
                               borderWidthMm: Math.max(0, Math.min(8, Number(e.target.value) || 0)),
-                              borderColor: selectedElement.style.borderColor || '#CBD0D8',
+                              borderColor: selectedElement.style.borderColor || '#111315',
                             },
                           },
                           true
                         )
                       }
-                      className="mt-1 w-full rounded-md border border-[#E2E5EA] px-2.5 py-1.5 font-mono text-[12px] text-[#111315] tabular-nums"
+                      className="mt-1 w-full rounded-md border border-[#E2E5EA] px-2 py-1.5 font-mono text-[11.5px] text-[#111315] tabular-nums"
                     />
                   </label>
                   <label className="block">
-                    <span className="text-[11px] font-medium text-[#4B525C]">Color</span>
+                    <span className="text-[10.5px] font-medium text-[#4B525C]">Line</span>
+                    <select
+                      aria-label="Border line style"
+                      disabled={activePage.locked || selectedElement.locked}
+                      value={selectedElement.style.borderStyle ?? 'solid'}
+                      onChange={(e) =>
+                        onUpdateElement(
+                          activePage.id,
+                          selectedElement.id,
+                          {
+                            style: {
+                              ...selectedElement.style,
+                              borderStyle: e.target.value as BorderLineStyle,
+                            },
+                          },
+                          true
+                        )
+                      }
+                      className="mt-1 w-full rounded-md border border-[#E2E5EA] bg-[#F7F8FA] px-1.5 py-1.5 text-[11px] text-[#111315]"
+                    >
+                      <option value="solid">Solid</option>
+                      <option value="double">Double</option>
+                      <option value="dashed">Dashed</option>
+                      <option value="dotted">Dotted</option>
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="text-[10.5px] font-medium text-[#4B525C]">Color</span>
                     <input
                       type="color"
                       aria-label="Frame border color"
@@ -780,13 +943,79 @@ export function InspectorPanel({
                           true
                         )
                       }
-                      className="mt-1 h-[34px] w-11 cursor-pointer rounded-md border border-[#E2E5EA] p-0.5"
+                      className="mt-1 h-[32px] w-9 cursor-pointer rounded-md border border-[#E2E5EA] p-0.5"
+                    />
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-[1fr_auto] gap-2">
+                  <label className="block">
+                    <div className="flex items-center justify-between text-[10.5px] text-[#4B525C]">
+                      <span>Mat padding</span>
+                      <span className="font-mono text-[#111315] tabular-nums">
+                        {(selectedElement.style.framePaddingMm ?? 0).toFixed(1)} mm
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={14}
+                      step={0.5}
+                      disabled={activePage.locked || selectedElement.locked}
+                      value={selectedElement.style.framePaddingMm ?? 0}
+                      onChange={(e) =>
+                        onUpdateElement(
+                          activePage.id,
+                          selectedElement.id,
+                          {
+                            style: {
+                              ...selectedElement.style,
+                              framePaddingMm: Number(e.target.value),
+                              frameBackgroundColor:
+                                selectedElement.style.frameBackgroundColor &&
+                                selectedElement.style.frameBackgroundColor !== 'transparent'
+                                  ? selectedElement.style.frameBackgroundColor
+                                  : '#FFFFFF',
+                            },
+                          },
+                          true
+                        )
+                      }
+                      className="mt-1.5 w-full accent-[#111315]"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-[10.5px] font-medium text-[#4B525C]">Mat</span>
+                    <input
+                      type="color"
+                      aria-label="Mat background color"
+                      disabled={activePage.locked || selectedElement.locked}
+                      value={
+                        selectedElement.style.frameBackgroundColor &&
+                        selectedElement.style.frameBackgroundColor !== 'transparent'
+                          ? selectedElement.style.frameBackgroundColor
+                          : '#FFFFFF'
+                      }
+                      onChange={(e) =>
+                        onUpdateElement(
+                          activePage.id,
+                          selectedElement.id,
+                          {
+                            style: {
+                              ...selectedElement.style,
+                              frameBackgroundColor: e.target.value,
+                            },
+                          },
+                          true
+                        )
+                      }
+                      className="mt-1 h-[30px] w-9 cursor-pointer rounded-md border border-[#E2E5EA] p-0.5"
                     />
                   </label>
                 </div>
 
                 <label className="block">
-                  <div className="flex items-center justify-between text-[11px] text-[#4B525C]">
+                  <div className="flex items-center justify-between text-[10.5px] text-[#4B525C]">
                     <span>Corner radius</span>
                     <span className="font-mono text-[#111315] tabular-nums">
                       {(selectedElement.style.borderRadiusMm ?? 0).toFixed(1)} mm
@@ -815,6 +1044,66 @@ export function InspectorPanel({
                     className="mt-1.5 w-full accent-[#111315]"
                   />
                 </label>
+
+                <div className="flex flex-wrap gap-3 text-[11px] text-[#4B525C]">
+                  <label className="flex cursor-pointer items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      disabled={activePage.locked || selectedElement.locked}
+                      checked={Boolean(selectedElement.style.shadow)}
+                      onChange={(e) =>
+                        onUpdateElement(
+                          activePage.id,
+                          selectedElement.id,
+                          { style: { ...selectedElement.style, shadow: e.target.checked } },
+                          true
+                        )
+                      }
+                      className="accent-[#111315]"
+                    />
+                    Shadow
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      disabled={activePage.locked || selectedElement.locked}
+                      checked={Boolean(selectedElement.style.cornerOrnament)}
+                      onChange={(e) =>
+                        onUpdateElement(
+                          activePage.id,
+                          selectedElement.id,
+                          { style: { ...selectedElement.style, cornerOrnament: e.target.checked } },
+                          true
+                        )
+                      }
+                      className="accent-[#111315]"
+                    />
+                    Photo corners
+                  </label>
+                </div>
+
+                {(onApplyFrameToPage || onApplyFrameToAllPhotos) && (
+                  <div className="grid grid-cols-2 gap-1.5 pt-1">
+                    {onApplyFrameToPage && (
+                      <button
+                        type="button"
+                        onClick={() => onApplyFrameToPage(activePage.id, selectedElement.style)}
+                        className="btn-press rounded-md border border-[#E2E5EA] bg-[#F7F8FA] py-1.5 text-[10.5px] font-medium text-[#111315] hover:border-[#CBD0D8] hover:bg-white"
+                      >
+                        Apply to page
+                      </button>
+                    )}
+                    {onApplyFrameToAllPhotos && (
+                      <button
+                        type="button"
+                        onClick={() => onApplyFrameToAllPhotos(selectedElement.style)}
+                        className="btn-press rounded-md border border-[#E2E5EA] bg-[#F7F8FA] py-1.5 text-[10.5px] font-medium text-[#111315] hover:border-[#CBD0D8] hover:bg-white"
+                      >
+                        Apply to all
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
               <dl className="space-y-1.5 border-t border-[#E2E5EA] pt-3 text-[11px]">
@@ -1192,6 +1481,76 @@ export function InspectorPanel({
               )}
             </div>
 
+            {activePage.kind === 'content' && onAdjustPagePhotoCount && (
+              <div className="flex items-center justify-between gap-2 rounded-md border border-[#E2E5EA] bg-[#F7F8FA] px-2.5 py-2">
+                <label
+                  htmlFor="inspector-page-photo-count"
+                  className="text-[11px] font-medium text-[#4B525C]"
+                >
+                  Photos on page
+                </label>
+                <div className="inline-flex items-center overflow-hidden rounded-md border border-[#CBD0D8] bg-white">
+                  <button
+                    type="button"
+                    aria-label="Decrease photos on page"
+                    title="Move last photo to next page"
+                    disabled={activePage.locked || activePhotoCount <= minPagePhotoCount}
+                    onClick={() => onAdjustPagePhotoCount(activePage.id, activePhotoCount - 1)}
+                    className="btn-press flex h-7 w-7 items-center justify-center border-r border-[#E2E5EA] text-[#4B525C] hover:bg-[#F1F2F5] hover:text-[#111315] disabled:cursor-not-allowed disabled:opacity-35"
+                  >
+                    <ChevronDown className="h-3.5 w-3.5" strokeWidth={2} />
+                  </button>
+                  <input
+                    id="inspector-page-photo-count"
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    aria-label="Number of photos on page"
+                    disabled={activePage.locked || (followingAvailablePhotos === 0 && activePhotoCount <= minPagePhotoCount)}
+                    value={photoCountDraft}
+                    onFocus={(e) => e.currentTarget.select()}
+                    onChange={(e) => {
+                      const cleaned = e.target.value.replace(/[^0-9]/g, '');
+                      setPhotoCountDraft(cleaned);
+                    }}
+                    onBlur={() => commitPhotoCountDraft(photoCountDraft)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        commitPhotoCountDraft(photoCountDraft);
+                        e.currentTarget.blur();
+                      } else if (e.key === 'Escape') {
+                        e.preventDefault();
+                        setPhotoCountDraft(String(activePhotoCount));
+                        e.currentTarget.blur();
+                      } else if (e.key === 'ArrowUp') {
+                        e.preventDefault();
+                        if (!activePage.locked && activePhotoCount < maxPagePhotoCount) {
+                          onAdjustPagePhotoCount(activePage.id, activePhotoCount + 1);
+                        }
+                      } else if (e.key === 'ArrowDown') {
+                        e.preventDefault();
+                        if (!activePage.locked && activePhotoCount > minPagePhotoCount) {
+                          onAdjustPagePhotoCount(activePage.id, activePhotoCount - 1);
+                        }
+                      }
+                    }}
+                    className="h-7 w-10 bg-white text-center font-mono text-[12px] font-semibold text-[#111315] tabular-nums focus:bg-[#EFF6FF] focus:outline-none disabled:cursor-not-allowed disabled:opacity-45"
+                  />
+                  <button
+                    type="button"
+                    aria-label="Increase photos on page"
+                    title="Pull photo from next page"
+                    disabled={activePage.locked || followingAvailablePhotos === 0}
+                    onClick={() => onAdjustPagePhotoCount(activePage.id, activePhotoCount + 1)}
+                    className="btn-press flex h-7 w-7 items-center justify-center border-l border-[#E2E5EA] text-[#4B525C] hover:bg-[#F1F2F5] hover:text-[#111315] disabled:cursor-not-allowed disabled:opacity-35"
+                  >
+                    <ChevronUp className="h-3.5 w-3.5" strokeWidth={2} />
+                  </button>
+                </div>
+              </div>
+            )}
+
             {activePage.kind === 'content' && (
               <div>
                 <div className="flex items-center justify-between gap-2">
@@ -1230,6 +1589,181 @@ export function InspectorPanel({
                 </div>
               </div>
             )}
+
+            {activePage.kind === 'content' && onTogglePageFullBleed && (
+              <div className="space-y-2.5 border-t border-[#E2E5EA] pt-3">
+                <span className="text-[11px] font-medium text-[#4B525C]">Page layout mode</span>
+                <div className="flex items-center gap-0.5 rounded-md bg-[#F1F2F5] p-0.5">
+                  <button
+                    type="button"
+                    disabled={activePage.locked}
+                    onClick={() => onTogglePageFullBleed(activePage.id, false)}
+                    className={`btn-press flex-1 rounded px-2 py-1 text-[11px] font-medium ${
+                      !activePage.fullBleed
+                        ? 'bg-white text-[#111315] shadow-xs'
+                        : 'text-[#4B525C] hover:text-[#111315]'
+                    }`}
+                  >
+                    Standard
+                  </button>
+                  <button
+                    type="button"
+                    disabled={activePage.locked}
+                    onClick={() => onTogglePageFullBleed(activePage.id, true, settings.photoGapMm)}
+                    className={`btn-press flex-1 rounded px-2 py-1 text-[11px] font-medium ${
+                      activePage.fullBleed
+                        ? 'bg-[#1D4ED8] text-white shadow-xs'
+                        : 'text-[#4B525C] hover:text-[#111315]'
+                    }`}
+                  >
+                    Full bleed
+                  </button>
+                </div>
+                {activePage.fullBleed && (
+                  <div className="space-y-2 rounded-md border border-[#E2E5EA] bg-[#F7F8FA] p-2.5">
+                    <label className="block">
+                      <div className="flex items-center justify-between text-[10.5px] text-[#4B525C]">
+                        <span>Border gap</span>
+                        <span className="font-mono text-[#111315] tabular-nums">{settings.photoGapMm.toFixed(1)} mm</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={8}
+                        step={0.5}
+                        value={settings.photoGapMm}
+                        onChange={(e) => {
+                          const g = Number(e.target.value);
+                          onUpdateFullBleedBorder?.(g, Boolean(settings.fullBleedOuterBorder), settings.fullBleedBorderColor || '#FFFFFF');
+                        }}
+                        className="mt-1 w-full accent-[#1D4ED8]"
+                      />
+                    </label>
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="flex cursor-pointer items-center gap-1.5 text-[10.5px] font-medium text-[#111315]">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(settings.fullBleedOuterBorder)}
+                          onChange={(e) =>
+                            onUpdateFullBleedBorder?.(settings.photoGapMm, e.target.checked, settings.fullBleedBorderColor || '#FFFFFF')
+                          }
+                          className="accent-[#1D4ED8]"
+                        />
+                        Outer border
+                      </label>
+                      <input
+                        type="color"
+                        aria-label="Full bleed border color"
+                        value={settings.fullBleedBorderColor || '#FFFFFF'}
+                        onChange={(e) =>
+                          onUpdateFullBleedBorder?.(settings.photoGapMm, Boolean(settings.fullBleedOuterBorder), e.target.value)
+                        }
+                        className="h-6 w-8 cursor-pointer rounded border border-[#E2E5EA] p-0.5"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Decorative Page Border Frame */}
+            <div className="space-y-2.5 border-t border-[#E2E5EA] pt-3">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium text-[#4B525C]">Page border frame</span>
+                {onApplyPageFrameToAll && (
+                  <button
+                    type="button"
+                    onClick={() => onApplyPageFrameToAll(activePage.frame ?? null)}
+                    className="text-[10.5px] font-medium text-[#1D4ED8] hover:underline"
+                  >
+                    Apply to all
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                {PAGE_FRAME_PRESETS.map((pf) => {
+                  const active = (activePage.frame?.style ?? 'none') === pf.id;
+                  return (
+                    <button
+                      key={pf.id}
+                      type="button"
+                      disabled={activePage.locked}
+                      onClick={() => {
+                        const nextFrame: PageFrameConfig | null =
+                          pf.id === 'none'
+                            ? null
+                            : {
+                                style: pf.id as PageFrameStyle,
+                                color: activePage.frame?.color ?? settings.textColor,
+                                widthMm: pf.widthMm,
+                                insetMm: pf.insetMm,
+                                radiusMm: pf.radiusMm,
+                              };
+                        onUpdatePage(activePage.id, { frame: nextFrame });
+                        onNotify?.('info', nextFrame ? `${pf.label} page frame applied` : 'Page frame removed');
+                      }}
+                      className={`btn-press rounded-md border px-1.5 py-1 text-[10.5px] font-medium disabled:opacity-45 ${
+                        active
+                          ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
+                          : 'border-[#E2E5EA] bg-[#F7F8FA] text-[#4B525C] hover:border-[#CBD0D8] hover:text-[#111315]'
+                      }`}
+                    >
+                      {pf.label}
+                    </button>
+                  );
+                })}
+              </div>
+              {activePage.frame && activePage.frame.style !== 'none' && (
+                <div className="grid grid-cols-[1fr_1fr_auto] gap-1.5">
+                  <label className="block">
+                    <span className="text-[10px] text-[#666E7A]">Width</span>
+                    <input
+                      type="number"
+                      min={0.2}
+                      max={16}
+                      step={0.2}
+                      value={activePage.frame.widthMm}
+                      onChange={(e) =>
+                        onUpdatePage(activePage.id, {
+                          frame: { ...activePage.frame!, widthMm: Math.max(0.2, Math.min(16, Number(e.target.value) || 0.5)) },
+                        })
+                      }
+                      className="mt-0.5 w-full rounded border border-[#E2E5EA] px-1.5 py-1 font-mono text-[11px] tabular-nums"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-[10px] text-[#666E7A]">Inset</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={30}
+                      step={0.5}
+                      value={activePage.frame.insetMm}
+                      onChange={(e) =>
+                        onUpdatePage(activePage.id, {
+                          frame: { ...activePage.frame!, insetMm: Math.max(0, Math.min(30, Number(e.target.value) || 0)) },
+                        })
+                      }
+                      className="mt-0.5 w-full rounded border border-[#E2E5EA] px-1.5 py-1 font-mono text-[11px] tabular-nums"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-[10px] text-[#666E7A]">Color</span>
+                    <input
+                      type="color"
+                      aria-label="Page frame color"
+                      value={activePage.frame.color}
+                      onChange={(e) =>
+                        onUpdatePage(activePage.id, {
+                          frame: { ...activePage.frame!, color: e.target.value },
+                        })
+                      }
+                      className="mt-0.5 h-[28px] w-8 cursor-pointer rounded border border-[#E2E5EA] p-0.5"
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
 
             <label className="block">
               <span className="text-[11px] font-medium text-[#4B525C]">Page background</span>

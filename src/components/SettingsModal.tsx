@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Moon, Sun, Type, X } from 'lucide-react';
-import type { AlbumSettings, BindingType, CurrencyCode, LayoutDensity, PaperType, ThemeId } from '../types/photobook';
+import type { AlbumSettings, BindingType, CurrencyCode, LayoutDensity, PageFrameStyle, PaperType, PhotoFramePresetId, ThemeId } from '../types/photobook';
 import {
   ARCHIVAL_PALETTES,
   BINDING_SPECS,
   CURRENCY_SPECS,
   LAYOUT_DENSITY_PRESETS,
   PAGE_FORMAT_PRESETS,
+  PAGE_FRAME_PRESETS,
   PAPER_SPECS,
+  PHOTO_FRAME_PRESETS,
   THEME_PRESETS,
   estimatePrintCost,
   formatMoney,
@@ -532,6 +534,67 @@ export function SettingsModal({
                 </div>
               </div>
 
+              <div className="space-y-4 border-t border-[#E2E5EA] pt-4">
+                <div>
+                  <span className="text-[12px] font-semibold text-[#111315]">Default page border frame</span>
+                  <div className="mt-2 grid grid-cols-4 gap-1.5 sm:grid-cols-7">
+                    {PAGE_FRAME_PRESETS.map((pf) => {
+                      const active = (draft.pageFrame?.style ?? 'none') === pf.id;
+                      return (
+                        <button
+                          key={pf.id}
+                          type="button"
+                          onClick={() =>
+                            patch({
+                              pageFrame:
+                                pf.id === 'none'
+                                  ? null
+                                  : {
+                                      style: pf.id as PageFrameStyle,
+                                      color: draft.pageFrame?.color ?? draft.textColor,
+                                      widthMm: pf.widthMm,
+                                      insetMm: pf.insetMm,
+                                      radiusMm: pf.radiusMm,
+                                    },
+                            })
+                          }
+                          className={`btn-press rounded-md border px-2 py-1.5 text-[11px] font-medium ${
+                            active
+                              ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
+                              : 'border-[#E2E5EA] text-[#4B525C] hover:border-[#CBD0D8]'
+                          }`}
+                        >
+                          {pf.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <span className="text-[12px] font-semibold text-[#111315]">Default photo frame</span>
+                  <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-5">
+                    {PHOTO_FRAME_PRESETS.map((pf) => {
+                      const active = (draft.defaultPhotoFrame ?? 'none') === pf.id;
+                      return (
+                        <button
+                          key={pf.id}
+                          type="button"
+                          onClick={() => patch({ defaultPhotoFrame: pf.id as PhotoFramePresetId })}
+                          className={`btn-press rounded-md border px-2 py-1.5 text-[11px] font-medium ${
+                            active
+                              ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
+                              : 'border-[#E2E5EA] text-[#4B525C] hover:border-[#CBD0D8]'
+                          }`}
+                        >
+                          {pf.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
               <div className="flex flex-wrap gap-6 border-t border-[#E2E5EA] pt-4 text-[12px] text-[#111315]">
                 <label className="flex cursor-pointer items-center gap-2">
                   <input
@@ -559,8 +622,8 @@ export function SettingsModal({
             <div className="space-y-5">
               <div>
                 <span className="text-[12px] font-medium text-[#4B525C]">Layout density</span>
-                <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
-                  {(['spacious', 'balanced', 'compact'] as LayoutDensity[]).map((id) => {
+                <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                  {(['spacious', 'balanced', 'compact', 'full-bleed'] as LayoutDensity[]).map((id) => {
                     const preset = LAYOUT_DENSITY_PRESETS[id];
                     const active = (draft.layoutDensity ?? 'balanced') === id;
                     return (
@@ -596,6 +659,43 @@ export function SettingsModal({
                     );
                   })}
                 </div>
+
+                {draft.layoutDensity === 'full-bleed' && (
+                  <div className="mt-3 flex flex-wrap items-center gap-4 rounded-md border border-[#E2E5EA] bg-[#F7F8FA] p-3">
+                    <label className="flex items-center gap-2 text-[11px] font-medium text-[#4B525C]">
+                      <span>Border gap</span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={8}
+                        step={0.5}
+                        value={draft.photoGapMm}
+                        onChange={(e) => patch({ photoGapMm: Number(e.target.value) })}
+                        className="w-24 accent-[#1D4ED8]"
+                      />
+                      <span className="w-10 font-mono text-[#111315] tabular-nums">{draft.photoGapMm.toFixed(1)} mm</span>
+                    </label>
+                    <label className="flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-[#111315]">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(draft.fullBleedOuterBorder)}
+                        onChange={(e) => patch({ fullBleedOuterBorder: e.target.checked })}
+                        className="accent-[#1D4ED8]"
+                      />
+                      Outer edge border
+                    </label>
+                    <label className="flex items-center gap-1.5 text-[11px] font-medium text-[#4B525C]">
+                      <span>Color</span>
+                      <input
+                        type="color"
+                        aria-label="Full bleed border color"
+                        value={draft.fullBleedBorderColor || '#FFFFFF'}
+                        onChange={(e) => patch({ fullBleedBorderColor: e.target.value })}
+                        className="h-6 w-8 cursor-pointer rounded border border-[#E2E5EA] p-0.5"
+                      />
+                    </label>
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-4 border-t border-[#E2E5EA] pt-4 sm:grid-cols-3">

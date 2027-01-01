@@ -11,6 +11,7 @@ import {
   setFocalPointCrop,
 } from '../engine/cropMath';
 import { AssetThumb } from './AssetThumb';
+import { PageFrameOverlay, PhotoCornerOrnaments } from './PageFrameOverlay';
 
 interface SnapGuide {
   axis: 'x' | 'y';
@@ -530,9 +531,20 @@ export function PageCanvas({
           const isSwapTarget = swapHoverElId === el.id;
           const isReplaceTarget = replaceHoverElId === el.id;
           const radiusPx = el.style.borderRadiusMm ? el.style.borderRadiusMm * scalePxPerMm : 0;
-          const borderPx = el.style.borderWidthMm && el.style.borderWidthMm > 0
+          const rawBorderPx = el.style.borderWidthMm && el.style.borderWidthMm > 0
             ? Math.max(1, el.style.borderWidthMm * scalePxPerMm)
             : 0;
+          const borderStyle = el.style.borderStyle ?? 'solid';
+          const borderPx = borderStyle === 'double' && rawBorderPx > 0
+            ? Math.max(3, rawBorderPx)
+            : rawBorderPx;
+          const framePadPx = el.style.framePaddingMm ? Math.max(0, el.style.framePaddingMm * scalePxPerMm) : 0;
+          const frameBg = el.style.frameBackgroundColor && el.style.frameBackgroundColor !== 'transparent'
+            ? el.style.frameBackgroundColor
+            : undefined;
+          const hasShadow = Boolean(el.style.shadow);
+          const hasCorners = Boolean(el.style.cornerOrnament);
+          const innerRadiusPx = Math.max(0, radiusPx - framePadPx * 0.4);
           const slotAr = el.widthMm / Math.max(1, el.heightMm);
           const currentCrop = asset ? (el.crop ?? getDefaultCoverCrop(asset.aspectRatio, slotAr)) : null;
           const currentZoom = asset ? getCropZoomFactor(el.crop, asset.aspectRatio, slotAr) : 1;
@@ -640,53 +652,72 @@ export function PageCanvas({
             >
               {asset ? (
                 <div
-                  className="relative min-h-0 flex-1 overflow-hidden"
+                  className="relative flex min-h-0 flex-1"
                   style={{
+                    padding: framePadPx || undefined,
+                    backgroundColor: frameBg,
                     borderRadius: radiusPx || undefined,
                     border: borderPx
-                      ? `${borderPx}px solid ${el.style.borderColor || '#CBD0D8'}`
+                      ? `${borderPx}px ${borderStyle} ${el.style.borderColor || '#CBD0D8'}`
+                      : undefined,
+                    boxShadow: hasShadow
+                      ? '0 8px 22px rgba(17, 19, 21, 0.16), 0 2px 6px rgba(17, 19, 21, 0.08)'
                       : undefined,
                   }}
                 >
-                  <AssetThumb
-                    asset={asset}
-                    crop={el.crop}
-                    fit={el.crop || el.fitMode === 'cover' ? 'cover' : 'contain'}
-                    className="h-full w-full"
-                    priority
-                  />
+                  <div
+                    className="relative min-h-0 flex-1 overflow-hidden"
+                    style={{
+                      borderRadius: innerRadiusPx || undefined,
+                    }}
+                  >
+                    <AssetThumb
+                      asset={asset}
+                      crop={el.crop}
+                      fit={el.crop || el.fitMode === 'cover' ? 'cover' : 'contain'}
+                      className="h-full w-full"
+                      priority
+                    />
 
-                  {/* Crop mode rule-of-thirds overlay + focal point crosshair */}
-                  {isCropping && currentCrop && (
-                    <>
-                      <div className="pointer-events-none absolute inset-0 grid grid-cols-3 grid-rows-3">
-                        <div className="border-b border-r border-white/55" />
-                        <div className="border-b border-r border-white/55" />
-                        <div className="border-b border-white/55" />
-                        <div className="border-b border-r border-white/55" />
-                        <div className="border-b border-r border-white/55" />
-                        <div className="border-b border-white/55" />
-                        <div className="border-r border-white/55" />
-                        <div className="border-r border-white/55" />
-                        <div />
-                      </div>
-                      <div
-                        className="pointer-events-none absolute h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-[#1D4ED8]/80 shadow-md"
-                        style={{ left: '50%', top: '50%' }}
-                        title="Focal center (drag image to frame)"
-                      >
-                        <span className="absolute left-1/2 top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white" />
-                      </div>
-                    </>
-                  )}
+                    {/* Crop mode rule-of-thirds overlay + focal point crosshair */}
+                    {isCropping && currentCrop && (
+                      <>
+                        <div className="pointer-events-none absolute inset-0 grid grid-cols-3 grid-rows-3">
+                          <div className="border-b border-r border-white/55" />
+                          <div className="border-b border-r border-white/55" />
+                          <div className="border-b border-white/55" />
+                          <div className="border-b border-r border-white/55" />
+                          <div className="border-b border-r border-white/55" />
+                          <div className="border-b border-white/55" />
+                          <div className="border-r border-white/55" />
+                          <div className="border-r border-white/55" />
+                          <div />
+                        </div>
+                        <div
+                          className="pointer-events-none absolute h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-[#1D4ED8]/80 shadow-md"
+                          style={{ left: '50%', top: '50%' }}
+                          title="Focal center (drag image to frame)"
+                        >
+                          <span className="absolute left-1/2 top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white" />
+                        </div>
+                      </>
+                    )}
 
-                  {/* Drop target hint overlays */}
-                  {(isSwapTarget || isReplaceTarget) && (
-                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#1D4ED8]/35 text-[11px] font-semibold text-white backdrop-blur-[1px]">
-                      <span className="rounded bg-[#1D4ED8] px-2 py-0.5 shadow-sm">
-                        {isSwapTarget ? 'Drop to swap' : 'Drop to replace'}
-                      </span>
-                    </div>
+                    {/* Drop target hint overlays */}
+                    {(isSwapTarget || isReplaceTarget) && (
+                      <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#1D4ED8]/35 text-[11px] font-semibold text-white backdrop-blur-[1px]">
+                        <span className="rounded bg-[#1D4ED8] px-2 py-0.5 shadow-sm">
+                          {isSwapTarget ? 'Drop to swap' : 'Drop to replace'}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {hasCorners && (
+                    <PhotoCornerOrnaments
+                      color={el.style.borderColor && el.style.borderColor !== '#CBD0D8' ? el.style.borderColor : '#23201B'}
+                      sizePx={Math.max(7, 3.8 * scalePxPerMm)}
+                    />
                   )}
                 </div>
               ) : (
@@ -868,6 +899,14 @@ export function PageCanvas({
           );
         })}
 
+        {/* Decorative Page Border Frame */}
+        <PageFrameOverlay
+          frame={page.frame}
+          widthMm={page.trimWidthMm}
+          heightMm={page.trimHeightMm}
+          scalePxPerMm={scalePxPerMm}
+        />
+
         {/* Active Snap Guides */}
         {snapGuides.map((g, i) =>
           g.axis === 'x' ? (
@@ -886,7 +925,7 @@ export function PageCanvas({
         )}
 
         {/* Page Number */}
-        {settings.showPageNumbers && page.kind === 'content' && (
+        {settings.showPageNumbers && page.kind === 'content' && !page.fullBleed && (
           <div
             className="pointer-events-none absolute font-mono tabular-nums"
             style={{

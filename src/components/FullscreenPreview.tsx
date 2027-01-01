@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { AlbumPage, AlbumProject, PhotoAsset } from '../types/photobook';
 import { AssetThumb } from './AssetThumb';
+import { PageFrameOverlay, PhotoCornerOrnaments } from './PageFrameOverlay';
 
 interface FullscreenPreviewProps {
   project: AlbumProject;
@@ -235,9 +236,20 @@ export function FullscreenPreview({
               const hasCaption = Boolean(el.showCaption && (el.caption?.trim() || el.title?.trim()));
               const captionText = el.caption?.trim() || el.title?.trim() || '';
               const radiusPx = el.style.borderRadiusMm ? el.style.borderRadiusMm * pageScale : 0;
-              const borderPx = el.style.borderWidthMm && el.style.borderWidthMm > 0
+              const rawBorderPx = el.style.borderWidthMm && el.style.borderWidthMm > 0
                 ? Math.max(1, el.style.borderWidthMm * pageScale)
                 : 0;
+              const borderStyle = el.style.borderStyle ?? 'solid';
+              const borderPx = borderStyle === 'double' && rawBorderPx > 0
+                ? Math.max(3, rawBorderPx)
+                : rawBorderPx;
+              const framePadPx = el.style.framePaddingMm ? Math.max(0, el.style.framePaddingMm * pageScale) : 0;
+              const frameBg = el.style.frameBackgroundColor && el.style.frameBackgroundColor !== 'transparent'
+                ? el.style.frameBackgroundColor
+                : undefined;
+              const hasShadow = Boolean(el.style.shadow);
+              const hasCorners = Boolean(el.style.cornerOrnament);
+              const innerRadiusPx = Math.max(0, radiusPx - framePadPx * 0.4);
               return (
                 <div
                   key={el.id}
@@ -254,21 +266,37 @@ export function FullscreenPreview({
                   }}
                 >
                   <div
-                    className="min-h-0 flex-1 overflow-hidden"
+                    className="relative flex min-h-0 flex-1"
                     style={{
+                      padding: framePadPx || undefined,
+                      backgroundColor: frameBg,
                       borderRadius: radiusPx || undefined,
                       border: borderPx
-                        ? `${borderPx}px solid ${el.style.borderColor || '#CBD0D8'}`
+                        ? `${borderPx}px ${borderStyle} ${el.style.borderColor || '#CBD0D8'}`
+                        : undefined,
+                      boxShadow: hasShadow
+                        ? '0 8px 22px rgba(17, 19, 21, 0.16), 0 2px 6px rgba(17, 19, 21, 0.08)'
                         : undefined,
                     }}
                   >
-                    <AssetThumb
-                      asset={asset}
-                      crop={el.crop}
-                      fit={el.crop || el.fitMode === 'cover' ? 'cover' : 'contain'}
-                      className="h-full w-full"
-                      priority
-                    />
+                    <div
+                      className="min-h-0 flex-1 overflow-hidden"
+                      style={{ borderRadius: innerRadiusPx || undefined }}
+                    >
+                      <AssetThumb
+                        asset={asset}
+                        crop={el.crop}
+                        fit={el.crop || el.fitMode === 'cover' ? 'cover' : 'contain'}
+                        className="h-full w-full"
+                        priority
+                      />
+                    </div>
+                    {hasCorners && (
+                      <PhotoCornerOrnaments
+                        color={el.style.borderColor && el.style.borderColor !== '#CBD0D8' ? el.style.borderColor : '#23201B'}
+                        sizePx={Math.max(7, 3.8 * pageScale)}
+                      />
+                    )}
                   </div>
                   {hasCaption && (
                     <div
@@ -292,7 +320,14 @@ export function FullscreenPreview({
             return null;
           })}
 
-        {settings.showPageNumbers && page.kind === 'content' && (
+        <PageFrameOverlay
+          frame={page.frame}
+          widthMm={page.trimWidthMm}
+          heightMm={page.trimHeightMm}
+          scalePxPerMm={pageScale}
+        />
+
+        {settings.showPageNumbers && page.kind === 'content' && !page.fullBleed && (
           <span
             className="pointer-events-none absolute font-mono tabular-nums"
             style={{
@@ -397,6 +432,24 @@ export function FullscreenPreview({
         </button>
 
         {slide.kind === 'front-cover' && (
+          cover.frontPage ? (
+            <div
+              className="shrink-0 overflow-hidden shadow-2xl"
+              style={{
+                width: singleWPx,
+                height: singleHPx,
+              }}
+            >
+              {renderPage(
+                cover.frontPage,
+                1,
+                Math.min(
+                  singleWPx / Math.max(1, cover.frontPage.trimWidthMm),
+                  singleHPx / Math.max(1, cover.frontPage.trimHeightMm)
+                )
+              )}
+            </div>
+          ) : (
           <div
             data-keep-paper
             className="relative flex shrink-0 flex-col items-center justify-between overflow-hidden shadow-2xl"
@@ -491,9 +544,28 @@ export function FullscreenPreview({
               </div>
             )}
           </div>
+          )
         )}
 
         {slide.kind === 'back-cover' && (
+          cover.backPage ? (
+            <div
+              className="shrink-0 overflow-hidden shadow-2xl"
+              style={{
+                width: singleWPx,
+                height: singleHPx,
+              }}
+            >
+              {renderPage(
+                cover.backPage,
+                2,
+                Math.min(
+                  singleWPx / Math.max(1, cover.backPage.trimWidthMm),
+                  singleHPx / Math.max(1, cover.backPage.trimHeightMm)
+                )
+              )}
+            </div>
+          ) : (
           <div
             data-keep-paper
             className="flex shrink-0 flex-col items-center justify-center overflow-hidden p-[10%] text-center shadow-2xl"
@@ -525,6 +597,7 @@ export function FullscreenPreview({
               {cover.backBlurbs || project.name}
             </p>
           </div>
+          )
         )}
 
         {slide.kind === 'single' && (

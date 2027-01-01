@@ -537,7 +537,198 @@ export const LAYOUT_DENSITY_PRESETS: Record<LayoutDensity, LayoutDensityPreset> 
     readingOrderWeight: 0.25,
     varianceWeight: 2.8,
   },
+  'full-bleed': {
+    id: 'full-bleed',
+    label: 'Full Bleed',
+    targetLabel: '100%',
+    description: 'Edge-to-edge photos with zero whitespace and optional borders.',
+    targetCoverageMin: 0.99,
+    targetCoverageMax: 1.0,
+    photoGapMm: 0,
+    minPhotosPerPage: 1,
+    maxPhotosPerPage: 6,
+    minPhotoSizeMm: 28,
+    emptySpaceWeight: 10.0,
+    edgeWasteWeight: 10.0,
+    internalSlackWeight: 10.0,
+    sizeWeight: 0.5,
+    balanceWeight: 0.5,
+    readingOrderWeight: 0.2,
+    varianceWeight: 1.0,
+  },
 };
+
+export interface PhotoFramePreset {
+  id: string;
+  label: string;
+  style: {
+    borderWidthMm: number;
+    borderColor: string;
+    borderStyle: 'solid' | 'double' | 'dashed' | 'dotted';
+    borderRadiusMm: number;
+    framePaddingMm: number;
+    frameBackgroundColor: string;
+    shadow: boolean;
+    cornerOrnament: boolean;
+  };
+}
+
+export const PHOTO_FRAME_PRESETS: PhotoFramePreset[] = [
+  {
+    id: 'none',
+    label: 'None',
+    style: {
+      borderWidthMm: 0,
+      borderColor: '#CBD0D8',
+      borderStyle: 'solid',
+      borderRadiusMm: 0,
+      framePaddingMm: 0,
+      frameBackgroundColor: 'transparent',
+      shadow: false,
+      cornerOrnament: false,
+    },
+  },
+  {
+    id: 'thin',
+    label: 'Hairline',
+    style: {
+      borderWidthMm: 0.5,
+      borderColor: '#111315',
+      borderStyle: 'solid',
+      borderRadiusMm: 0,
+      framePaddingMm: 0,
+      frameBackgroundColor: 'transparent',
+      shadow: false,
+      cornerOrnament: false,
+    },
+  },
+  {
+    id: 'bold',
+    label: 'Gallery',
+    style: {
+      borderWidthMm: 1.6,
+      borderColor: '#111315',
+      borderStyle: 'solid',
+      borderRadiusMm: 0,
+      framePaddingMm: 0,
+      frameBackgroundColor: 'transparent',
+      shadow: false,
+      cornerOrnament: false,
+    },
+  },
+  {
+    id: 'double',
+    label: 'Double',
+    style: {
+      borderWidthMm: 1.6,
+      borderColor: '#23201B',
+      borderStyle: 'double',
+      borderRadiusMm: 0,
+      framePaddingMm: 0,
+      frameBackgroundColor: 'transparent',
+      shadow: false,
+      cornerOrnament: false,
+    },
+  },
+  {
+    id: 'dashed',
+    label: 'Stitch',
+    style: {
+      borderWidthMm: 0.8,
+      borderColor: '#4B525C',
+      borderStyle: 'dashed',
+      borderRadiusMm: 0,
+      framePaddingMm: 0,
+      frameBackgroundColor: 'transparent',
+      shadow: false,
+      cornerOrnament: false,
+    },
+  },
+  {
+    id: 'mat',
+    label: 'Archival Mat',
+    style: {
+      borderWidthMm: 0.4,
+      borderColor: '#CBD0D8',
+      borderStyle: 'solid',
+      borderRadiusMm: 0,
+      framePaddingMm: 4,
+      frameBackgroundColor: '#FFFFFF',
+      shadow: true,
+      cornerOrnament: false,
+    },
+  },
+  {
+    id: 'polaroid',
+    label: 'Print Border',
+    style: {
+      borderWidthMm: 0.35,
+      borderColor: '#E2E5EA',
+      borderStyle: 'solid',
+      borderRadiusMm: 0.5,
+      framePaddingMm: 3.5,
+      frameBackgroundColor: '#FAF9F6',
+      shadow: true,
+      cornerOrnament: false,
+    },
+  },
+  {
+    id: 'shadow',
+    label: 'Float',
+    style: {
+      borderWidthMm: 0,
+      borderColor: '#CBD0D8',
+      borderStyle: 'solid',
+      borderRadiusMm: 1,
+      framePaddingMm: 0,
+      frameBackgroundColor: 'transparent',
+      shadow: true,
+      cornerOrnament: false,
+    },
+  },
+  {
+    id: 'rounded',
+    label: 'Soft',
+    style: {
+      borderWidthMm: 0,
+      borderColor: '#CBD0D8',
+      borderStyle: 'solid',
+      borderRadiusMm: 5,
+      framePaddingMm: 0,
+      frameBackgroundColor: 'transparent',
+      shadow: false,
+      cornerOrnament: false,
+    },
+  },
+  {
+    id: 'corners',
+    label: 'Photo Corners',
+    style: {
+      borderWidthMm: 0.3,
+      borderColor: '#D4D0C8',
+      borderStyle: 'solid',
+      borderRadiusMm: 0,
+      framePaddingMm: 1.5,
+      frameBackgroundColor: '#FFFFFF',
+      shadow: false,
+      cornerOrnament: true,
+    },
+  },
+];
+
+export const PAGE_FRAME_PRESETS = [
+  { id: 'none', label: 'None', widthMm: 0, insetMm: 8, radiusMm: 0 },
+  { id: 'single', label: 'Single', widthMm: 0.5, insetMm: 8, radiusMm: 0 },
+  { id: 'double', label: 'Double', widthMm: 0.5, insetMm: 8, radiusMm: 0 },
+  { id: 'dashed', label: 'Dashed', widthMm: 0.6, insetMm: 8, radiusMm: 0 },
+  { id: 'corners', label: 'Corners', widthMm: 0.8, insetMm: 8, radiusMm: 0 },
+  { id: 'ornate', label: 'Ornate', widthMm: 0.6, insetMm: 9, radiusMm: 0 },
+  { id: 'thick-mat', label: 'Mat Border', widthMm: 4, insetMm: 0, radiusMm: 0 },
+] as const;
+
+export function getPhotoFramePreset(id?: string): PhotoFramePreset {
+  return PHOTO_FRAME_PRESETS.find((p) => p.id === id) ?? PHOTO_FRAME_PRESETS[0];
+}
 
 export function getLayoutDensityPreset(density?: LayoutDensity): LayoutDensityPreset {
   return LAYOUT_DENSITY_PRESETS[density ?? 'balanced'] ?? LAYOUT_DENSITY_PRESETS.balanced;
@@ -581,6 +772,10 @@ export const DEFAULT_ALBUM_SETTINGS: AlbumSettings = {
   defaultTemplateId: 'auto',
   defaultDividerStyle: 'divider-page',
   layoutDensity: 'balanced',
+  pageFrame: null,
+  defaultPhotoFrame: 'none',
+  fullBleedOuterBorder: false,
+  fullBleedBorderColor: '#FFFFFF',
   pricing: {
     currency: 'INR',
     paperCostPerPage: 32,
