@@ -747,16 +747,45 @@ export async function exportAlbumToPdf(
         const font = pickFont(fonts, el.text.fontFamily, el.text.fontWeight, el.text.italic);
         const fontSize = el.text.fontSizePt;
         const lineH = fontSize * el.text.lineHeight;
+        const isCircle = el.style.badgeShape === 'circle';
+        const padPt = el.style.framePaddingMm ? Math.max(2, mmToPt(el.style.framePaddingMm)) : 0;
+
+        if (isCircle) {
+          pdfPage.drawEllipse({
+            x: xPt + wPt / 2,
+            y: yBottomPt + hPt / 2,
+            xScale: wPt / 2,
+            yScale: hPt / 2,
+            color: hexToRgb(el.style.backgroundColor || '#FFFFFF'),
+            opacity: el.style.opacity ?? 1,
+          });
+        } else if (el.style.backgroundColor && el.style.backgroundColor !== 'transparent') {
+          pdfPage.drawRectangle({
+            x: xPt,
+            y: yBottomPt,
+            width: wPt,
+            height: hPt,
+            color: hexToRgb(el.style.backgroundColor),
+            opacity: el.style.opacity ?? 1,
+          });
+        }
+
         const safeContent = sanitizePdfText(el.text.content);
-        const lines = wrapTextLines(safeContent, font, fontSize, wPt);
+        const textMaxW = Math.max(12, wPt - padPt * 2);
+        const lines = wrapTextLines(safeContent, font, fontSize, textMaxW);
         const textColor = hexToRgb(el.text.color);
+        const blockH = lines.length * lineH;
+        const startYTop =
+          isCircle || el.style.backgroundColor
+            ? yBottomPt + hPt / 2 + blockH / 2 - fontSize * 0.85
+            : mmToPt(mediaHeightMm - yTopMm) - fontSize;
 
         lines.forEach((line, idx) => {
           const lineW = font.widthOfTextAtSize(line, fontSize);
-          let lineX = xPt;
+          let lineX = xPt + padPt;
           if (el.text!.align === 'center') lineX = xPt + (wPt - lineW) / 2;
-          else if (el.text!.align === 'right') lineX = xPt + wPt - lineW;
-          const lineY = mmToPt(mediaHeightMm - yTopMm) - fontSize - idx * lineH;
+          else if (el.text!.align === 'right') lineX = xPt + wPt - padPt - lineW;
+          const lineY = startYTop - idx * lineH;
           if (lineY >= yBottomPt - lineH) {
             pdfPage.drawText(line, {
               x: lineX,
@@ -839,28 +868,54 @@ export async function exportAlbumToPdf(
           }
         }
 
-        // Compute combined lossless PDF rotation (EXIF + user 90° left/right) and effective aspect ratio
+        // Strictly preserve natural aspect ratio in all modes (never squash or stretch)
         const totalCwDeg = getPdfRotationForAsset(asset, el.crop, mode);
         const swapAr = totalCwDeg === 90 || totalCwDeg === 270;
         const effectiveImgAr = swapAr ? img.height / img.width : img.width / img.height;
         const slotAr = innerWMm / innerHMm;
+        const isCoverMode = Boolean(el.crop || el.fitMode === 'cover');
         let drawW = innerWPt;
         let drawH = innerHPt;
         let drawX = innerXPt;
         let drawY = innerYPt;
-        if (!el.crop && el.fitMode === 'contain' && Math.abs(effectiveImgAr - slotAr) / Math.max(effectiveImgAr, slotAr) > 0.01) {
-          if (effectiveImgAr > slotAr) {
-            drawH = innerWPt / effectiveImgAr;
-            drawY = innerYPt + (innerHPt - drawH) / 2;
+        if (Math.abs(effectiveImgAr - slotAr) / Math.max(effectiveImgAr, slotAr) > 0.002) {
+          if (isCoverMode) {
+            // Cover: scale proportionally to fill the slot, centered and clipped (never distorted)
+            if (effectiveImgAr > slotAr) {
+              drawH = innerHPt;
+              drawW = innerHPt * effectiveImgAr;
+              drawX = innerXPt + (innerWPt - drawW) / 2;
+            } else {
+              drawW = innerWPt;
+              drawH = innerWPt / effectiveImgAr;
+              drawY = innerYPt + (innerHPt - drawH) / 2;
+            }
           } else {
-            drawW = innerHPt * effectiveImgAr;
-            drawX = innerXPt + (innerWPt - drawW) / 2;
+            // Contain: scale proportionally to fit entirely inside the slot (never distorted or cropped)
+            if (effectiveImgAr > slotAr) {
+              drawH = innerWPt / effectiveImgAr;
+              drawY = innerYPt + (innerHPt - drawH) / 2;
+            } else {
+              drawW = innerHPt * effectiveImgAr;
+              drawX = innerXPt + (innerWPt - drawW) / 2;
+            }
           }
         }
 
-        if (innerRadiusPt > 0.25) {
+        const needsClip = innerRadiusPt > 0.25 || isCoverMode;
+        if (needsClip) {
           pdfPage.pushOperators(pushGraphicsState());
-          pushRoundedRectPath(pdfPage, innerXPt, innerYPt, innerWPt, innerHPt, innerRadiusPt);
+          if (innerRadiusPt > 0.25) {
+            pushRoundedRectPath(pdfPage, innerXPt, innerYPt, innerWPt, innerHPt, innerRadiusPt);
+          } else {
+            pdfPage.pushOperators(
+              moveTo(innerXPt, innerYPt),
+              lineTo(innerXPt + innerWPt, innerYPt),
+              lineTo(innerXPt + innerWPt, innerYPt + innerHPt),
+              lineTo(innerXPt, innerYPt + innerHPt),
+              closePath()
+            );
+          }
           pdfPage.pushOperators(clip(), endPath());
         }
 
@@ -876,7 +931,7 @@ export async function exportAlbumToPdf(
           el.rotationDeg || 0
         );
 
-        if (innerRadiusPt > 0.25) {
+        if (needsClip) {
           pdfPage.pushOperators(popGraphicsState());
         }
 
@@ -933,6 +988,39 @@ export async function exportAlbumToPdf(
             moveTo(xPt + wPt, photoAreaYBottomPt + photoAreaHPt), lineTo(xPt + wPt - cs, photoAreaYBottomPt + photoAreaHPt), lineTo(xPt + wPt, photoAreaYBottomPt + photoAreaHPt - cs), closePath(), fill()
           );
           pdfPage.pushOperators(popGraphicsState());
+        }
+
+        // Optional postage-stamp scalloped perforations along outer edge
+        if (el.style.scallopedBorder) {
+          const r = mmToPt(1.55);
+          const step = mmToPt(4.4);
+          const cols = Math.max(3, Math.floor(wPt / step));
+          const rows = Math.max(3, Math.floor(photoAreaHPt / step));
+          const holeCol = hexToRgb(page.background || '#FFFFFF');
+          for (let i = 0; i <= cols; i++) {
+            const cx = xPt + (i / cols) * wPt;
+            pdfPage.drawEllipse({ x: cx, y: photoAreaYBottomPt, xScale: r, yScale: r, color: holeCol });
+            pdfPage.drawEllipse({ x: cx, y: photoAreaYBottomPt + photoAreaHPt, xScale: r, yScale: r, color: holeCol });
+          }
+          for (let j = 1; j < rows; j++) {
+            const cy = photoAreaYBottomPt + (j / rows) * photoAreaHPt;
+            pdfPage.drawEllipse({ x: xPt, y: cy, xScale: r, yScale: r, color: holeCol });
+            pdfPage.drawEllipse({ x: xPt + wPt, y: cy, xScale: r, yScale: r, color: holeCol });
+          }
+        }
+
+        // Optional translucent washi tape strip mounted at top center
+        if (el.style.tapeColor) {
+          const tw = Math.max(mmToPt(10), Math.min(mmToPt(28), wPt * 0.34));
+          const th = tw * 0.3;
+          pdfPage.drawRectangle({
+            x: xPt + wPt / 2 - tw / 2,
+            y: photoAreaYBottomPt + photoAreaHPt - th * 0.55,
+            width: tw,
+            height: th,
+            color: hexToRgb(el.style.tapeColor),
+            opacity: 0.72,
+          });
         }
 
         // Optional caption rendered inside reserved bottom band of element bounds
@@ -1441,15 +1529,38 @@ export async function exportSinglePageAsImage(
       }
       const iw = Math.max(2, w - padPx * 2);
       const ih = Math.max(2, h - padPx * 2);
-      if (el.crop) {
-        const sx = el.crop.x * bitmap.width;
-        const sy = el.crop.y * bitmap.height;
-        const sw = el.crop.w * bitmap.width;
-        const sh = el.crop.h * bitmap.height;
-        ctx.drawImage(bitmap, sx, sy, sw, sh, -iw / 2, -ih / 2, iw, ih);
+      const isCoverMode = Boolean(el.crop || el.fitMode === 'cover');
+      const sx = el.crop ? el.crop.x * bitmap.width : 0;
+      const sy = el.crop ? el.crop.y * bitmap.height : 0;
+      const sw = el.crop ? Math.max(1, el.crop.w * bitmap.width) : bitmap.width;
+      const sh = el.crop ? Math.max(1, el.crop.h * bitmap.height) : bitmap.height;
+      const srcAr = sw / Math.max(1, sh);
+      const dstAr = iw / Math.max(1, ih);
+      let dw = iw;
+      let dh = ih;
+      if (isCoverMode) {
+        if (srcAr > dstAr) {
+          dh = ih;
+          dw = ih * srcAr;
+        } else {
+          dw = iw;
+          dh = iw / srcAr;
+        }
       } else {
-        ctx.drawImage(bitmap, -iw / 2, -ih / 2, iw, ih);
+        if (srcAr > dstAr) {
+          dw = iw;
+          dh = iw / srcAr;
+        } else {
+          dh = ih;
+          dw = ih * srcAr;
+        }
       }
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(-iw / 2, -ih / 2, iw, ih);
+      ctx.clip();
+      ctx.drawImage(bitmap, sx, sy, sw, sh, -dw / 2, -dh / 2, dw, dh);
+      ctx.restore();
       if (borderPx > 0) {
         ctx.strokeStyle = el.style.borderColor || '#CBD0D8';
         ctx.lineWidth = borderPx;

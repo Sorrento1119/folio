@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import type { AlbumPage, AlbumProject, PhotoAsset } from '../types/photobook';
 import { AssetThumb } from './AssetThumb';
-import { PageFrameOverlay, PhotoCornerOrnaments } from './PageFrameOverlay';
+import { PageFrameOverlay, PhotoCornerOrnaments, PostageStampBorder, WashiTapeStrip } from './PageFrameOverlay';
 
 interface FullscreenPreviewProps {
   project: AlbumProject;
@@ -202,10 +202,12 @@ export function FullscreenPreview({
 
             if (el.type === 'text' && el.text) {
               const fontPx = Math.max(4, ((el.text.fontSizePt * 25.4) / 72) * pageScale);
+              const isCircle = el.style.badgeShape === 'circle';
+              const hasBg = Boolean(el.style.backgroundColor);
               return (
                 <div
                   key={el.id}
-                  className="whitespace-pre-wrap break-words"
+                  className={`whitespace-pre-wrap break-words ${isCircle ? 'flex flex-col items-center justify-center rounded-full shadow-lg' : hasBg ? 'flex flex-col justify-center' : ''}`}
                   style={{
                     position: 'absolute',
                     left: leftPx,
@@ -214,6 +216,9 @@ export function FullscreenPreview({
                     height: heightPx,
                     zIndex: Math.max(50, el.zIndex),
                     opacity: el.style.opacity ?? 1,
+                    backgroundColor: el.style.backgroundColor || undefined,
+                    borderRadius: isCircle ? '9999px' : (el.style.borderRadiusMm ? el.style.borderRadiusMm * pageScale : undefined),
+                    padding: el.style.framePaddingMm ? Math.max(2, el.style.framePaddingMm * pageScale) : undefined,
                     transform: el.rotationDeg ? `rotate(${el.rotationDeg}deg)` : undefined,
                     fontFamily: `"${el.text.fontFamily}", sans-serif`,
                     fontSize: fontPx,
@@ -296,6 +301,17 @@ export function FullscreenPreview({
                         color={el.style.borderColor && el.style.borderColor !== '#CBD0D8' ? el.style.borderColor : '#23201B'}
                         sizePx={Math.max(7, 3.8 * pageScale)}
                       />
+                    )}
+                    {el.style.scallopedBorder && (
+                      <PostageStampBorder
+                        pageBgColor={page.background}
+                        widthPx={widthPx}
+                        heightPx={hasCaption ? Math.max(12, heightPx - (el.captionHeightMm ?? 8) * pageScale) : heightPx}
+                        scalePxPerMm={pageScale}
+                      />
+                    )}
+                    {el.style.tapeColor && (
+                      <WashiTapeStrip color={el.style.tapeColor} widthPx={widthPx} />
                     )}
                   </div>
                   {hasCaption && (

@@ -32,11 +32,13 @@ import {
   DEFAULT_ALBUM_SETTINGS,
   PAGE_FORMAT_PRESETS,
   PAPER_SPECS,
+  THEME_CATEGORIES,
   THEME_PRESETS,
   getBindingSpec,
   getFormatPreset,
   getPaperSpec,
   getThemePreset,
+  type ThemeCategory,
 } from '../engine/themes';
 import {
   getAllAvailableFontNames,
@@ -85,6 +87,13 @@ const PAGE_LAYOUT_TEMPLATES = [
   { id: 'hero-top', label: 'Hero top', desc: 'Wide plate above row' },
   { id: 'rows', label: 'Rows', desc: 'Horizontal rhythm' },
   { id: 'columns', label: 'Columns', desc: 'Vertical rhythm' },
+  { id: 'taped-gallery', label: 'Taped gallery', desc: 'Snug prints with tape' },
+  { id: 'polaroid-scatter', label: 'Polaroid scatter', desc: 'Tilted instant prints' },
+  { id: 'stamp-grid', label: 'Postage stamps', desc: 'Perforated stamp borders' },
+  { id: 'photostrip', label: 'Photostrip', desc: 'Snug stacked strip + side' },
+  { id: 'editorial-title-frame', label: 'Title + photo', desc: 'Heading, photo, and note' },
+  { id: 'circle-collage', label: 'Circle grid', desc: '2×2 collage + center badge' },
+  { id: 'magazine-title-slot', label: 'Magazine slot', desc: 'Collage with title slot' },
 ] as const;
 
 const SECTION_OPENING_OPTIONS = [
@@ -119,7 +128,7 @@ export function NewProjectWizard({ onClose, onCreate, onNotify }: NewProjectWiza
   const [imagesPerSection, setImagesPerSection] = useState(8);
   const [pagesPerSection, setPagesPerSection] = useState(4);
   const [isCreating, setIsCreating] = useState(false);
-  const [presetFilter, setPresetFilter] = useState<'all' | 'classic' | 'colorful' | 'dark'>('all');
+  const [presetFilter, setPresetFilter] = useState<'all' | ThemeCategory>('all');
   const [fontPickerTarget, setFontPickerTarget] = useState<'heading' | 'body' | null>(null);
   const [availableFonts, setAvailableFonts] = useState<string[]>(() => getAllAvailableFontNames());
   const filesInputRef = useRef<HTMLInputElement>(null);
@@ -232,6 +241,10 @@ export function NewProjectWizard({ onClose, onCreate, onNotify }: NewProjectWiza
       marginInnerMm: t.marginInnerMm,
       photoGapMm: t.photoGapMm,
       showPageNumbers: t.showPageNumbers,
+      defaultPhotoFrame: t.defaultPhotoFrame ?? 'none',
+      defaultTemplateId: t.defaultTemplateId ?? 'auto',
+      defaultDividerTemplateId: t.defaultDividerTemplateId ?? 'minimal',
+      defaultShowDividerRule: t.defaultShowDividerRule ?? true,
     });
     setCoverBg(t.coverBg);
     setCoverText(t.coverText);
@@ -844,21 +857,14 @@ export function NewProjectWizard({ onClose, onCreate, onNotify }: NewProjectWiza
                   </div>
                 </div>
 
-                {/* Starting presets */}
+                {/* Starting presets (grouped by category) */}
                 <div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[12px] font-semibold text-[#111315]">
-                      Starting preset ({filteredPresets.length})
+                      Themes ({filteredPresets.length})
                     </span>
-                    <div className="flex items-center gap-1" role="tablist" aria-label="Preset category">
-                      {(
-                        [
-                          { id: 'all', label: 'All' },
-                          { id: 'colorful', label: 'Colorful' },
-                          { id: 'classic', label: 'Classic' },
-                          { id: 'dark', label: 'Dark' },
-                        ] as const
-                      ).map((cat) => (
+                    <div className="flex flex-wrap items-center gap-1" role="tablist" aria-label="Theme category">
+                      {[{ id: 'all' as const, shortLabel: 'All' }, ...THEME_CATEGORIES].map((cat) => (
                         <button
                           key={cat.id}
                           type="button"
@@ -871,56 +877,100 @@ export function NewProjectWizard({ onClose, onCreate, onNotify }: NewProjectWiza
                               : 'bg-[#F1F2F5] text-[#4B525C] hover:text-[#111315]'
                           }`}
                         >
-                          {cat.label}
+                          {cat.shortLabel}
                         </button>
                       ))}
                     </div>
                   </div>
-                  <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
-                    {filteredPresets.map((t) => {
-                      const active = isPresetExactMatch(t.id);
-                      return (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() => applyThemePreset(t.id)}
-                          className={`btn-press flex flex-col items-start gap-2 rounded-md border p-2.5 text-left transition-colors ${
-                            active
-                              ? 'border-[#1D4ED8] bg-[#EFF6FF]/60 ring-1 ring-[#1D4ED8]/20'
-                              : 'border-[#E2E5EA] hover:border-[#CBD0D8] hover:bg-[#F7F8FA]'
-                          }`}
-                        >
-                          <div className="flex w-full items-center gap-1.5">
-                            <span
-                              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[3px] border border-black/15 text-[12px] font-medium"
-                              style={{
-                                backgroundColor: t.backgroundColor,
-                                color: t.textColor,
-                                fontFamily: `"${t.headingFont}", sans-serif`,
-                              }}
-                            >
-                              Aa
-                            </span>
-                            <span
-                              className="h-8 flex-1 rounded-[3px] border border-black/15"
-                              style={{ backgroundColor: t.coverBg }}
-                            />
-                            <span
-                              className="h-8 w-3 rounded-[3px]"
-                              style={{ backgroundColor: t.accentColor }}
-                            />
+                  <div className="mt-3 space-y-4">
+                    {(presetFilter === 'all'
+                      ? THEME_CATEGORIES.map((cat) => ({
+                          id: cat.id,
+                          label: cat.label,
+                          items: filteredPresets.filter((t) => t.category === cat.id),
+                        })).filter((g) => g.items.length > 0)
+                      : [
+                          {
+                            id: presetFilter,
+                            label: THEME_CATEGORIES.find((c) => c.id === presetFilter)?.label ?? presetFilter,
+                            items: filteredPresets,
+                          },
+                        ]
+                    ).map((group) => (
+                      <div key={group.id}>
+                        {presetFilter === 'all' && (
+                          <div className="mb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#666E7A]">
+                            {group.label}
                           </div>
-                          <div className="min-w-0 w-full">
-                            <span className="block truncate text-[12px] font-semibold text-[#111315]">
-                              {t.name}
-                            </span>
-                            <span className="block truncate text-[10px] text-[#666E7A]">
-                              {t.headingFont}
-                            </span>
-                          </div>
-                        </button>
-                      );
-                    })}
+                        )}
+                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+                          {group.items.map((t) => {
+                            const active = isPresetExactMatch(t.id);
+                            const frameTag =
+                              t.defaultPhotoFrame === 'blue-tape' || t.defaultPhotoFrame === 'washi-polaroid'
+                                ? 'tape'
+                                : t.defaultPhotoFrame === 'postage-stamp'
+                                  ? 'stamp'
+                                  : t.defaultPhotoFrame === 'polaroid' || t.defaultPhotoFrame === 'vintage-card'
+                                    ? 'polaroid'
+                                    : null;
+                            return (
+                              <button
+                                key={t.id}
+                                type="button"
+                                onClick={() => applyThemePreset(t.id)}
+                                className={`btn-press flex flex-col items-start gap-2 rounded-md border p-2.5 text-left transition-colors ${
+                                  active
+                                    ? 'border-[#1D4ED8] bg-[#EFF6FF]/60 ring-1 ring-[#1D4ED8]/20'
+                                    : 'border-[#E2E5EA] hover:border-[#CBD0D8] hover:bg-[#F7F8FA]'
+                                }`}
+                              >
+                                <div className="flex w-full items-center gap-1.5">
+                                  <span
+                                    className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-[3px] border text-[12px] font-medium"
+                                    style={{
+                                      backgroundColor: t.backgroundColor,
+                                      color: t.textColor,
+                                      fontFamily: `"${t.headingFont}", sans-serif`,
+                                      borderColor: frameTag === 'stamp' ? '#FAF3E0' : 'rgba(0,0,0,0.15)',
+                                      borderStyle: frameTag === 'stamp' ? 'dashed' : 'solid',
+                                      borderWidth: frameTag === 'stamp' ? 2 : 1,
+                                    }}
+                                  >
+                                    {frameTag === 'tape' && (
+                                      <span
+                                        aria-hidden="true"
+                                        className="absolute -top-[3px] left-1/2 h-[4px] w-4 -translate-x-1/2 rounded-[1px]"
+                                        style={{
+                                          backgroundColor: t.defaultPhotoFrame === 'blue-tape' ? '#7FA3CC' : '#B89F8D',
+                                        }}
+                                      />
+                                    )}
+                                    Aa
+                                  </span>
+                                  <span
+                                    className="h-8 flex-1 rounded-[3px] border border-black/15"
+                                    style={{ backgroundColor: t.coverBg }}
+                                  />
+                                  <span
+                                    className="h-8 w-3 rounded-[3px]"
+                                    style={{ backgroundColor: t.accentColor }}
+                                  />
+                                </div>
+                                <div className="min-w-0 w-full">
+                                  <span className="block truncate text-[12px] font-semibold text-[#111315]">
+                                    {t.name}
+                                  </span>
+                                  <span className="block truncate text-[10px] text-[#666E7A]">
+                                    {t.headingFont}
+                                  </span>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </div>
 

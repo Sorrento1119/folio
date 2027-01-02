@@ -85,6 +85,8 @@ export interface Chapter {
   locked: boolean;
   collapsed: boolean;
   backgroundOverride?: string;
+  dividerTemplateId?: DividerTemplateId;
+  showDividerRule?: boolean;
   targetImageCount?: number | null;
   targetPageCount?: number | null;
 }
@@ -110,9 +112,28 @@ export type PhotoFramePresetId =
   | 'dashed'
   | 'mat'
   | 'polaroid'
+  | 'washi-polaroid'
+  | 'blue-tape'
+  | 'postage-stamp'
+  | 'vintage-card'
   | 'shadow'
   | 'rounded'
   | 'corners';
+
+export type DividerTemplateId =
+  | 'minimal'
+  | 'editorial-left'
+  | 'framed-card'
+  | 'split-band'
+  | 'stamp-editorial'
+  | 'circle-grid';
+
+export interface PageTextBandConfig {
+  placement: 'none' | 'top' | 'bottom' | 'both';
+  title: string;
+  description: string;
+  align: 'left' | 'center' | 'right';
+}
 
 export type PageFrameStyle =
   | 'none'
@@ -140,6 +161,9 @@ export interface ElementStyle {
   framePaddingMm?: number;
   frameBackgroundColor?: string;
   cornerOrnament?: boolean;
+  tapeColor?: string;
+  scallopedBorder?: boolean;
+  badgeShape?: 'none' | 'circle';
   opacity?: number;
   shadow?: boolean;
   backgroundColor?: string;
@@ -192,6 +216,9 @@ export interface AlbumPage {
   background: string;
   frame?: PageFrameConfig | null;
   fullBleed?: boolean;
+  textBand?: PageTextBandConfig | null;
+  dividerTemplateId?: DividerTemplateId;
+  showDividerRule?: boolean;
   elements: PageElement[];
   locked: boolean;
   layoutSeed: number;
@@ -225,7 +252,13 @@ export type ThemeId =
   | 'lavender-dusk'
   | 'espresso-retro'
   | 'ocean-editorial'
-  | 'noir-magenta';
+  | 'noir-magenta'
+  | 'washi-scrapbook'
+  | 'cobalt-taped'
+  | 'slate-polaroid'
+  | 'postage-terracotta'
+  | 'vintage-postcard'
+  | 'travel-collage';
 
 export type PaperType = 'matte-150' | 'silk-170' | 'archival-200' | 'cotton-240';
 
@@ -302,6 +335,8 @@ export interface AlbumSettings {
   autoSortByDate: boolean;
   defaultTemplateId?: string;
   defaultDividerStyle?: ChapterDividerStyle;
+  defaultDividerTemplateId?: DividerTemplateId;
+  defaultShowDividerRule?: boolean;
   layoutDensity?: LayoutDensity;
   pageFrame?: PageFrameConfig | null;
   defaultPhotoFrame?: PhotoFramePresetId;

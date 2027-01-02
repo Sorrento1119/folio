@@ -244,3 +244,74 @@ export function PhotoCornerOrnaments({ color, sizePx }: PhotoCornerOrnamentsProp
     </>
   );
 }
+
+interface WashiTapeStripProps {
+  color: string;
+  widthPx: number;
+}
+
+export function WashiTapeStrip({ color, widthPx }: WashiTapeStripProps) {
+  const tw = Math.max(18, Math.min(72, widthPx * 0.34));
+  const th = Math.max(6, tw * 0.3);
+  return (
+    <div
+      aria-hidden="true"
+      className="pointer-events-none absolute left-1/2 z-20 -translate-x-1/2"
+      style={{
+        top: -th * 0.45,
+        width: tw,
+        height: th,
+        backgroundColor: color,
+        opacity: 0.72,
+        transform: 'translateX(-50%) rotate(-1.5deg)',
+        clipPath:
+          'polygon(2% 0%, 97% 2%, 100% 24%, 98% 48%, 100% 74%, 97% 100%, 3% 98%, 0% 72%, 2% 46%, 0% 22%)',
+        boxShadow: '0 1px 2px rgba(17,19,21,0.12)',
+      }}
+    />
+  );
+}
+
+interface PostageStampBorderProps {
+  pageBgColor: string;
+  widthPx: number;
+  heightPx: number;
+  scalePxPerMm: number;
+}
+
+export function PostageStampBorder({
+  pageBgColor,
+  widthPx,
+  heightPx,
+  scalePxPerMm,
+}: PostageStampBorderProps) {
+  const r = Math.max(1.8, 1.55 * scalePxPerMm);
+  const step = Math.max(r * 2.7, 4.4 * scalePxPerMm);
+  const cols = Math.max(3, Math.floor(widthPx / step));
+  const rows = Math.max(3, Math.floor(heightPx / step));
+  const dots: Array<[number, number]> = [];
+  for (let i = 0; i <= cols; i++) {
+    const cx = (i / cols) * widthPx;
+    dots.push([cx, 0]);
+    dots.push([cx, heightPx]);
+  }
+  for (let j = 1; j < rows; j++) {
+    const cy = (j / rows) * heightPx;
+    dots.push([0, cy]);
+    dots.push([widthPx, cy]);
+  }
+  return (
+    <svg
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-0 z-10 overflow-visible"
+      width={widthPx}
+      height={heightPx}
+      viewBox={`0 0 ${widthPx} ${heightPx}`}
+    >
+      {dots.map(([cx, cy], idx) => (
+        <circle key={idx} cx={cx} cy={cy} r={r} fill={pageBgColor} />
+      ))}
+    </svg>
+  );
+}
+

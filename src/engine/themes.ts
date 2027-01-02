@@ -2,9 +2,11 @@ import type {
   AlbumSettings,
   BindingType,
   CoverConfig,
+  DividerTemplateId,
   LayoutDensity,
   PageFormatPresetId,
   PaperType,
+  PhotoFramePresetId,
   ThemeId,
 } from '../types/photobook';
 
@@ -76,10 +78,20 @@ export const PAGE_FORMAT_PRESETS: PageFormatPreset[] = [
   },
 ];
 
+export type ThemeCategory = 'classic' | 'scrapbook' | 'editorial' | 'colorful' | 'dark';
+
+export const THEME_CATEGORIES: Array<{ id: ThemeCategory; label: string; shortLabel: string }> = [
+  { id: 'scrapbook', label: 'Scrapbook & Taped', shortLabel: 'Scrapbook' },
+  { id: 'editorial', label: 'Editorial & Stamps', shortLabel: 'Editorial' },
+  { id: 'classic', label: 'Classic & Minimal', shortLabel: 'Classic' },
+  { id: 'colorful', label: 'Bold & Colorful', shortLabel: 'Colorful' },
+  { id: 'dark', label: 'Dark & Moody', shortLabel: 'Dark' },
+];
+
 export interface ThemePreset {
   id: ThemeId;
   name: string;
-  category: 'classic' | 'colorful' | 'dark';
+  category: ThemeCategory;
   description: string;
   backgroundColor: string;
   textColor: string;
@@ -95,6 +107,10 @@ export interface ThemePreset {
   coverBg: string;
   coverText: string;
   coverLayout: CoverConfig['layout'];
+  defaultPhotoFrame?: PhotoFramePresetId;
+  defaultTemplateId?: string;
+  defaultDividerTemplateId?: DividerTemplateId;
+  defaultShowDividerRule?: boolean;
 }
 
 export const THEME_PRESETS: ThemePreset[] = [
@@ -141,7 +157,7 @@ export const THEME_PRESETS: ThemePreset[] = [
   {
     id: 'editorial',
     name: 'Editorial',
-    category: 'classic',
+    category: 'editorial',
     description: 'High-contrast gallery layout with Cormorant display type.',
     backgroundColor: '#FFFFFF',
     textColor: '#111110',
@@ -181,7 +197,7 @@ export const THEME_PRESETS: ThemePreset[] = [
   {
     id: 'travel-journal',
     name: 'Travel Journal',
-    category: 'classic',
+    category: 'editorial',
     description: 'Alabaster cotton stock, generous margins, poetic captions.',
     backgroundColor: '#F6F3EC',
     textColor: '#262420',
@@ -321,7 +337,7 @@ export const THEME_PRESETS: ThemePreset[] = [
   {
     id: 'espresso-retro',
     name: 'Retro Polaroid',
-    category: 'colorful',
+    category: 'scrapbook',
     description: 'Nostalgic warm cream, mustard cover, and typewriter captions.',
     backgroundColor: '#FAF3E0',
     textColor: '#2C1A12',
@@ -337,11 +353,15 @@ export const THEME_PRESETS: ThemePreset[] = [
     coverBg: '#E0A458',
     coverText: '#2C1A12',
     coverLayout: 'framed',
+    defaultPhotoFrame: 'polaroid',
+    defaultTemplateId: 'polaroid-scatter',
+    defaultDividerTemplateId: 'minimal',
+    defaultShowDividerRule: false,
   },
   {
     id: 'ocean-editorial',
     name: 'Ocean Editorial',
-    category: 'colorful',
+    category: 'editorial',
     description: 'Airy seafoam pages with deep cerulean covers and tall serif display.',
     backgroundColor: '#F0FDFA',
     textColor: '#042F2E',
@@ -377,6 +397,150 @@ export const THEME_PRESETS: ThemePreset[] = [
     coverBg: '#1B1130',
     coverText: '#F9A8D4',
     coverLayout: 'full-bleed-safe',
+  },
+  {
+    id: 'washi-scrapbook',
+    name: 'Washi Scrapbook',
+    category: 'scrapbook',
+    description: 'Warm parchment pages with kraft-taped Polaroid frames.',
+    backgroundColor: '#EDE6DC',
+    textColor: '#2C221A',
+    accentColor: '#8E6A4E',
+    headingFont: 'Caveat',
+    bodyFont: 'Lora',
+    marginTopMm: 16,
+    marginBottomMm: 18,
+    marginOuterMm: 16,
+    marginInnerMm: 20,
+    photoGapMm: 8,
+    showPageNumbers: true,
+    coverBg: '#D8CBBA',
+    coverText: '#2C221A',
+    coverLayout: 'framed',
+    defaultPhotoFrame: 'washi-polaroid',
+    defaultTemplateId: 'taped-gallery',
+    defaultDividerTemplateId: 'editorial-left',
+    defaultShowDividerRule: false,
+  },
+  {
+    id: 'cobalt-taped',
+    name: 'Cobalt Taped',
+    category: 'scrapbook',
+    description: 'Deep blueprint cobalt paper with sky-blue masking tape prints.',
+    backgroundColor: '#1D3F73',
+    textColor: '#F5F2EB',
+    accentColor: '#93C5FD',
+    headingFont: 'Playfair Display',
+    bodyFont: 'Inter',
+    marginTopMm: 16,
+    marginBottomMm: 18,
+    marginOuterMm: 16,
+    marginInnerMm: 20,
+    photoGapMm: 8,
+    showPageNumbers: true,
+    coverBg: '#16315B',
+    coverText: '#F5F2EB',
+    coverLayout: 'framed',
+    defaultPhotoFrame: 'blue-tape',
+    defaultTemplateId: 'taped-gallery',
+    defaultDividerTemplateId: 'minimal',
+    defaultShowDividerRule: false,
+  },
+  {
+    id: 'slate-polaroid',
+    name: 'Slate Polaroid',
+    category: 'scrapbook',
+    description: 'Soft misty slate spreads with tilted Polaroid memories.',
+    backgroundColor: '#C9D6DF',
+    textColor: '#1E293B',
+    accentColor: '#475569',
+    headingFont: 'Caveat',
+    bodyFont: 'Plus Jakarta Sans',
+    marginTopMm: 16,
+    marginBottomMm: 18,
+    marginOuterMm: 16,
+    marginInnerMm: 20,
+    photoGapMm: 8,
+    showPageNumbers: true,
+    coverBg: '#9CB2C2',
+    coverText: '#1E293B',
+    coverLayout: 'typographic',
+    defaultPhotoFrame: 'polaroid',
+    defaultTemplateId: 'polaroid-scatter',
+    defaultDividerTemplateId: 'minimal',
+    defaultShowDividerRule: false,
+  },
+  {
+    id: 'postage-terracotta',
+    name: 'Postage Stamp',
+    category: 'editorial',
+    description: 'Rich terracotta pages with perforated cream stamp borders.',
+    backgroundColor: '#8C2D1F',
+    textColor: '#FAF3E0',
+    accentColor: '#E9C46A',
+    headingFont: 'Oswald',
+    bodyFont: 'DM Sans',
+    marginTopMm: 16,
+    marginBottomMm: 18,
+    marginOuterMm: 16,
+    marginInnerMm: 20,
+    photoGapMm: 8,
+    showPageNumbers: true,
+    coverBg: '#7A2519',
+    coverText: '#FAF3E0',
+    coverLayout: 'split',
+    defaultPhotoFrame: 'postage-stamp',
+    defaultTemplateId: 'stamp-grid',
+    defaultDividerTemplateId: 'stamp-editorial',
+    defaultShowDividerRule: false,
+  },
+  {
+    id: 'vintage-postcard',
+    name: 'Vintage Postcard',
+    category: 'editorial',
+    description: 'Aged kraft paper with deckled matte postcard frames.',
+    backgroundColor: '#C8B39A',
+    textColor: '#231D18',
+    accentColor: '#6B4C35',
+    headingFont: 'DM Serif Display',
+    bodyFont: 'Lora',
+    marginTopMm: 16,
+    marginBottomMm: 18,
+    marginOuterMm: 16,
+    marginInnerMm: 20,
+    photoGapMm: 7,
+    showPageNumbers: true,
+    coverBg: '#B3997B',
+    coverText: '#231D18',
+    coverLayout: 'framed',
+    defaultPhotoFrame: 'vintage-card',
+    defaultTemplateId: 'magazine-title-slot',
+    defaultDividerTemplateId: 'framed-card',
+    defaultShowDividerRule: false,
+  },
+  {
+    id: 'travel-collage',
+    name: 'Travel Collage',
+    category: 'editorial',
+    description: 'Crisp gallery pages with forest accents and circle-badge openers.',
+    backgroundColor: '#FFFFFF',
+    textColor: '#111315',
+    accentColor: '#2E6F4E',
+    headingFont: 'Oswald',
+    bodyFont: 'Plus Jakarta Sans',
+    marginTopMm: 14,
+    marginBottomMm: 16,
+    marginOuterMm: 14,
+    marginInnerMm: 18,
+    photoGapMm: 4,
+    showPageNumbers: true,
+    coverBg: '#2E6F4E',
+    coverText: '#FFFFFF',
+    coverLayout: 'typographic',
+    defaultPhotoFrame: 'none',
+    defaultTemplateId: 'circle-collage',
+    defaultDividerTemplateId: 'circle-grid',
+    defaultShowDividerRule: false,
   },
 ];
 
@@ -570,6 +734,8 @@ export interface PhotoFramePreset {
     frameBackgroundColor: string;
     shadow: boolean;
     cornerOrnament: boolean;
+    tapeColor?: string;
+    scallopedBorder?: boolean;
   };
 }
 
@@ -714,7 +880,130 @@ export const PHOTO_FRAME_PRESETS: PhotoFramePreset[] = [
       cornerOrnament: true,
     },
   },
+  {
+    id: 'washi-polaroid',
+    label: 'Washi Tape',
+    style: {
+      borderWidthMm: 0.25,
+      borderColor: '#E5E0D5',
+      borderStyle: 'solid',
+      borderRadiusMm: 0.5,
+      framePaddingMm: 4,
+      frameBackgroundColor: '#FAF8F4',
+      shadow: true,
+      cornerOrnament: false,
+      tapeColor: '#B89F8D',
+    },
+  },
+  {
+    id: 'blue-tape',
+    label: 'Blue Tape',
+    style: {
+      borderWidthMm: 0.25,
+      borderColor: '#DCE2EC',
+      borderStyle: 'solid',
+      borderRadiusMm: 0.5,
+      framePaddingMm: 3.5,
+      frameBackgroundColor: '#F8F7F2',
+      shadow: true,
+      cornerOrnament: false,
+      tapeColor: '#7FA3CC',
+    },
+  },
+  {
+    id: 'postage-stamp',
+    label: 'Postage Stamp',
+    style: {
+      borderWidthMm: 0,
+      borderColor: '#FAF6EE',
+      borderStyle: 'solid',
+      borderRadiusMm: 0,
+      framePaddingMm: 4.5,
+      frameBackgroundColor: '#FAF6EE',
+      shadow: true,
+      cornerOrnament: false,
+      scallopedBorder: true,
+    },
+  },
+  {
+    id: 'vintage-card',
+    label: 'Vintage Card',
+    style: {
+      borderWidthMm: 0.5,
+      borderColor: '#C9C0B1',
+      borderStyle: 'solid',
+      borderRadiusMm: 0.5,
+      framePaddingMm: 5.5,
+      frameBackgroundColor: '#F5F0E6',
+      shadow: true,
+      cornerOrnament: false,
+    },
+  },
 ];
+
+export const DIVIDER_TEMPLATES = [
+  { id: 'minimal', label: 'Minimal', desc: 'Centered serif title & hairline rule' },
+  { id: 'editorial-left', label: 'Editorial', desc: 'Left-aligned bold chapter opener' },
+  { id: 'framed-card', label: 'Framed', desc: 'Classic double-bordered archival plaque' },
+  { id: 'split-band', label: 'Color Band', desc: 'Accent header band & clean subtitle' },
+  { id: 'stamp-editorial', label: 'Stamp Hero', desc: 'Display title paired with stamp photo' },
+  { id: 'circle-grid', label: 'Circle Grid', desc: '2×2 collage with center title badge' },
+] as const;
+
+export const PAGE_BACKGROUND_SWATCHES = [
+  { label: 'White', hex: '#FFFFFF' },
+  { label: 'Ivory', hex: '#FBF9F4' },
+  { label: 'Kraft', hex: '#C8B39A' },
+  { label: 'Slate Blue', hex: '#C9D6DF' },
+  { label: 'Cobalt', hex: '#1D3F73' },
+  { label: 'Terracotta', hex: '#8C2D1F' },
+  { label: 'Forest', hex: '#274237' },
+  { label: 'Charcoal', hex: '#1E2024' },
+] as const;
+
+export const VARIETY_STYLE_POOLS = {
+  all: {
+    label: 'All styles',
+    templates: [
+      'auto',
+      'portrait-stack',
+      'hero-left',
+      'hero-top',
+      'grid-v',
+      'rows',
+      'editorial-title-frame',
+      'taped-gallery',
+      'polaroid-scatter',
+      'photostrip',
+      'stamp-grid',
+      'circle-collage',
+      'magazine-title-slot',
+    ],
+  },
+  editorial: {
+    label: 'Editorial & Minimal',
+    templates: [
+      'auto',
+      'portrait-stack',
+      'hero-left',
+      'hero-top',
+      'grid-v',
+      'grid-h',
+      'editorial-title-frame',
+      'circle-collage',
+      'magazine-title-slot',
+    ],
+  },
+  scrapbook: {
+    label: 'Scrapbook & Taped',
+    templates: ['taped-gallery', 'polaroid-scatter', 'photostrip', 'hero-left'],
+  },
+  stamps: {
+    label: 'Postage & Bold',
+    templates: ['stamp-grid', 'circle-collage', 'editorial-title-frame', 'magazine-title-slot'],
+  },
+} as const;
+export type VarietyStylePoolId = keyof typeof VARIETY_STYLE_POOLS;
 
 export const PAGE_FRAME_PRESETS = [
   { id: 'none', label: 'None', widthMm: 0, insetMm: 8, radiusMm: 0 },

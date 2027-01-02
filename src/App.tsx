@@ -46,9 +46,11 @@ import type {
   Chapter,
   ChapterSection,
   CoverConfig,
+  DividerTemplateId,
   LayoutTelemetry,
   PageElement,
   PageFrameConfig,
+  PageTextBandConfig,
   PhotoAsset,
   ProjectSummary,
   ToastItem,
@@ -86,18 +88,27 @@ import {
 import type { LayoutWorkerResponse } from './engine/layout.worker';
 import {
   adjustPagePhotoCount,
+  applyVarietyLayoutsToAlbum,
   buildDividerPage,
   composeSinglePage,
   generateAlbumPages,
   getPageMargins,
   paginateAssetsWithDP,
   reapplyThemeToPage,
+  rebuildDividerPageWithTemplate,
   regenerateSingleChapter,
   regenerateSinglePage,
   scalePageElementsToTrim,
   syncChapterTextIntoPages,
 } from './engine/pagination';
-import { DEFAULT_ALBUM_SETTINGS, createDefaultCover } from './engine/themes';
+import { snugBoxToImageAspect } from './engine/inspiredTemplates';
+import {
+  DEFAULT_ALBUM_SETTINGS,
+  DIVIDER_TEMPLATES,
+  VARIETY_STYLE_POOLS,
+  createDefaultCover,
+  type VarietyStylePoolId,
+} from './engine/themes';
 import { getEffectiveAssetDimensions, normalizeQuarterRotation } from './engine/exifParser';
 import { hydrateCustomFonts, loadGoogleFont } from './engine/fontManager';
 import { initNativePlatform, isNativePlatform, saveBinaryFile, shareBinaryFile } from './engine/platform';
@@ -237,6 +248,14 @@ export default function App() {
     plan: FolderHierarchyPlan;
     skippedCount: number;
     defaultMode: 'new-album' | 'add-to-current' | 'add-to-chapter';
+  } | null>(null);
+
+  // Pending cross-chapter move/reflow confirmation
+  const [pendingCrossChapterAction, setPendingCrossChapterAction] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    onConfirm: () => void;
   } | null>(null);
 
   // Inline rename state for chapters & sections in sidebar
@@ -1555,34 +1574,55 @@ export default function App() {
         if (result.reason) notify('info', result.reason);
         return;
       }
-      commitProject((prev) => {
-        const res = adjustPagePhotoCount(
-          prev.pages,
-          prev.chapters,
-          pageId,
-          targetCount,
-          assetMap,
-          prev.settings
-        );
-        return res.direction === 'none' ? prev : { ...prev, pages: res.pages };
-      });
-      setSelectedElementId(null);
-      setActivePageIndex(result.activePageIndex);
-      if (result.direction === 'increase') {
-        const removedNote = result.removedPages > 0 ? ` · removed ${result.removedPages} empty page${result.removedPages > 1 ? 's' : ''}` : '';
-        notify(
-          'success',
-          `Now ${result.actualCount} photo${result.actualCount === 1 ? '' : 's'} on page`,
-          `Pulled ${result.movedCount} from next page${removedNote}${result.clamped ? ' (max available)' : ''}`
-        );
-      } else {
-        const dest = result.createdPage ? 'a new page' : 'next page';
-        notify(
-          'success',
-          `Now ${result.actualCount} photo${result.actualCount === 1 ? '' : 's'} on page`,
-          `Moved ${result.movedCount} to ${dest}${result.clamped ? ' (min 1 required)' : ''}`
-        );
+
+      const execute = () => {
+        commitProject((prev) => {
+          const res = adjustPagePhotoCount(
+            prev.pages,
+            prev.chapters,
+            pageId,
+            targetCount,
+            assetMap,
+            prev.settings
+          );
+          return res.direction === 'none' ? prev : { ...prev, pages: res.pages };
+        });
+        setSelectedElementId(null);
+        setActivePageIndex(result.activePageIndex);
+        if (result.direction === 'increase') {
+          const removedNote = result.removedPages > 0 ? ` · removed ${result.removedPages} empty page${result.removedPages > 1 ? 's' : ''}` : '';
+          notify(
+            'success',
+            `Now ${result.actualCount} photo${result.actualCount === 1 ? '' : 's'} on page`,
+            `Pulled ${result.movedCount} from next page${removedNote}${result.clamped ? ' (max available)' : ''}`
+          );
+        } else {
+          const dest = result.createdPage ? 'a new page' : 'next page';
+          notify(
+            'success',
+            `Now ${result.actualCount} photo${result.actualCount === 1 ? '' : 's'} on page`,
+            `Moved ${result.movedCount} to ${dest}${result.clamped ? ' (min 1 required)' : ''}`
+          );
+        }
+      };
+
+      if (result.crossChapterInfo) {
+        const info = result.crossChapterInfo;
+        const otherNames = info.targetChapterTitles.join(', ');
+        const photoWord = info.count === 1 ? 'photo' : 'photos';
+        setPendingCrossChapterAction({
+          title: 'Move photos across chapters?',
+          message:
+            info.direction === 'increase'
+              ? `This will pull ${info.count} ${photoWord} from "${otherNames}" into "${info.sourceChapterTitle}". Continue?`
+              : `The next page belongs to "${otherNames}". This will move ${info.count} ${photoWord} from "${info.sourceChapterTitle}" into "${otherNames}". Continue?`,
+          confirmLabel: info.direction === 'increase' ? 'Pull photos' : 'Move photos',
+          onConfirm: execute,
+        });
+        return;
       }
+
+      execute();
     },
     [project, assetMap, commitProject, notify]
   );
@@ -2025,87 +2065,110 @@ export default function App() {
       const el = fromPage?.elements.find((x) => x.id === elId);
       if (!fromPage || !el) return;
 
-      let destPageId = toPageId;
-      let destPageNumber = 0;
+      const execute = () => {
+        let destPageId = toPageId;
+        let destPageNumber = 0;
 
-      commitProject((prev) => {
-        const nextPages = prev.pages.map((p) =>
-          p.id === fromPageId
-            ? { ...p, elements: p.elements.filter((x) => x.id !== elId) }
-            : { ...p, elements: [...p.elements] }
-        );
+        commitProject((prev) => {
+          const nextPages = prev.pages.map((p) =>
+            p.id === fromPageId
+              ? { ...p, elements: p.elements.filter((x) => x.id !== elId) }
+              : { ...p, elements: [...p.elements] }
+          );
 
-        let destIdx = toPageId === '__new__' ? -1 : nextPages.findIndex((p) => p.id === toPageId);
-        if (destIdx === -1) {
-          const newPage: AlbumPage = {
-            id: createStableId('page'),
-            chapterId: fromPage.chapterId,
-            kind: 'content',
-            trimWidthMm: prev.settings.trimWidthMm,
-            trimHeightMm: prev.settings.trimHeightMm,
-            background: fromPage.background,
-            elements: [],
-            locked: false,
-            layoutSeed: prev.settings.layoutSeed,
-            layoutCost: null,
-            coverageRatio: 0,
-            templateId: 'manual',
-            isAutoGenerated: false,
-          };
-          const fromIdx = nextPages.findIndex((p) => p.id === fromPageId);
-          destIdx = fromIdx >= 0 ? fromIdx + 1 : nextPages.length;
-          nextPages.splice(destIdx, 0, newPage);
-        }
+          let destIdx = toPageId === '__new__' ? -1 : nextPages.findIndex((p) => p.id === toPageId);
+          if (destIdx === -1) {
+            const newPage: AlbumPage = {
+              id: createStableId('page'),
+              chapterId: fromPage.chapterId,
+              kind: 'content',
+              trimWidthMm: prev.settings.trimWidthMm,
+              trimHeightMm: prev.settings.trimHeightMm,
+              background: fromPage.background,
+              elements: [],
+              locked: false,
+              layoutSeed: prev.settings.layoutSeed,
+              layoutCost: null,
+              coverageRatio: 0,
+              templateId: 'manual',
+              isAutoGenerated: false,
+            };
+            const fromIdx = nextPages.findIndex((p) => p.id === fromPageId);
+            destIdx = fromIdx >= 0 ? fromIdx + 1 : nextPages.length;
+            nextPages.splice(destIdx, 0, newPage);
+          }
 
-        const targetPage = nextPages[destIdx];
-        destPageId = targetPage.id;
-        destPageNumber = destIdx + 1;
+          const targetPage = nextPages[destIdx];
+          destPageId = targetPage.id;
+          destPageNumber = destIdx + 1;
 
-        if (el.type === 'photo' && el.assetId) {
-          const existingPhotoAssets = targetPage.elements
-            .filter((x) => x.type === 'photo' && x.assetId)
-            .map((x) => assetMap.get(x.assetId!))
-            .filter((x): x is PhotoAsset => Boolean(x));
-          const movedAsset = assetMap.get(el.assetId);
-          if (movedAsset && targetPage.kind === 'content' && !targetPage.locked) {
-            const recomposed = composeSinglePage(
-              [...existingPhotoAssets, movedAsset],
-              prev.chapters.find((c) => c.id === targetPage.chapterId) ?? null,
-              destIdx + 1,
-              prev.settings,
-              targetPage.layoutSeed,
-              null,
-              false,
-              targetPage.templateId === 'manual' ? null : targetPage.templateId,
-              targetPage.id
-            );
-            // Preserve caption/title override from moved element
-            recomposed.elements = recomposed.elements.map((item) =>
-              item.type === 'photo' && item.assetId === el.assetId
-                ? { ...item, title: el.title, caption: el.caption, showCaption: el.showCaption, crop: el.crop, fitMode: el.fitMode }
-                : item
-            );
-            nextPages[destIdx] = recomposed;
+          if (el.type === 'photo' && el.assetId) {
+            const existingPhotoAssets = targetPage.elements
+              .filter((x) => x.type === 'photo' && x.assetId)
+              .map((x) => assetMap.get(x.assetId!))
+              .filter((x): x is PhotoAsset => Boolean(x));
+            const movedAsset = assetMap.get(el.assetId);
+            if (movedAsset && targetPage.kind === 'content' && !targetPage.locked) {
+              const recomposed = composeSinglePage(
+                [...existingPhotoAssets, movedAsset],
+                prev.chapters.find((c) => c.id === targetPage.chapterId) ?? null,
+                destIdx + 1,
+                prev.settings,
+                targetPage.layoutSeed,
+                null,
+                false,
+                targetPage.templateId === 'manual' ? null : targetPage.templateId,
+                targetPage.id
+              );
+              // Preserve caption/title override from moved element
+              recomposed.elements = recomposed.elements.map((item) =>
+                item.type === 'photo' && item.assetId === el.assetId
+                  ? { ...item, title: el.title, caption: el.caption, showCaption: el.showCaption, crop: el.crop, fitMode: el.fitMode }
+                  : item
+              );
+              nextPages[destIdx] = recomposed;
+            } else {
+              nextPages[destIdx] = {
+                ...targetPage,
+                elements: [...targetPage.elements, { ...el, zIndex: targetPage.elements.length + 1 }],
+              };
+            }
           } else {
             nextPages[destIdx] = {
               ...targetPage,
               elements: [...targetPage.elements, { ...el, zIndex: targetPage.elements.length + 1 }],
             };
           }
-        } else {
-          nextPages[destIdx] = {
-            ...targetPage,
-            elements: [...targetPage.elements, { ...el, zIndex: targetPage.elements.length + 1 }],
-          };
+
+          return { ...prev, pages: nextPages };
+        });
+
+        const targetIndex = destPageNumber > 0 ? destPageNumber - 1 : project.pages.findIndex((p) => p.id === destPageId);
+        if (targetIndex >= 0) setActivePageIndex(targetIndex);
+        setSelectedElementId(null);
+        notify('success', `Moved item to Page ${destPageNumber || targetIndex + 1}`);
+      };
+
+      if (toPageId !== '__new__') {
+        const destPage = project.pages.find((p) => p.id === toPageId);
+        if (destPage && (destPage.chapterId ?? null) !== (fromPage.chapterId ?? null)) {
+          const fromChTitle = fromPage.chapterId
+            ? (project.chapters.find((c) => c.id === fromPage.chapterId)?.title || 'Untitled Chapter')
+            : 'Unassigned';
+          const destChTitle = destPage.chapterId
+            ? (project.chapters.find((c) => c.id === destPage.chapterId)?.title || 'Untitled Chapter')
+            : 'Unassigned';
+          setPendingCrossChapterAction({
+            title: 'Move item to another chapter?',
+            message: `That page belongs to "${destChTitle}". Move this item from "${fromChTitle}" into "${destChTitle}"?`,
+            confirmLabel: 'Move item',
+            onConfirm: execute,
+          });
+          return;
         }
+      }
 
-        return { ...prev, pages: nextPages };
-      });
-
-      const targetIndex = destPageNumber > 0 ? destPageNumber - 1 : project.pages.findIndex((p) => p.id === destPageId);
-      if (targetIndex >= 0) setActivePageIndex(targetIndex);
-      setSelectedElementId(null);
-      notify('success', `Moved item to Page ${destPageNumber || targetIndex + 1}`);
+      execute();
     },
     [project, assetMap, commitProject, notify]
   );
@@ -2362,7 +2425,7 @@ export default function App() {
             patch.dateLabel !== undefined ||
             patch.location !== undefined);
         const nextPages = shouldSyncPages
-          ? syncChapterTextIntoPages(prev.pages, updatedChapter, prev.settings)
+          ? syncChapterTextIntoPages(prev.pages, updatedChapter, prev.settings, assetMap)
           : prev.pages;
         return {
           ...prev,
@@ -2371,7 +2434,7 @@ export default function App() {
         };
       }, false);
     },
-    [commitProject]
+    [commitProject, assetMap]
   );
 
   const handleMoveChapter = useCallback(
@@ -2522,12 +2585,12 @@ export default function App() {
           ...prev,
           chapters: nextChapters,
           pages: shouldSync
-            ? syncChapterTextIntoPages(prev.pages, updatedChapter, prev.settings)
+            ? syncChapterTextIntoPages(prev.pages, updatedChapter, prev.settings, assetMap)
             : prev.pages,
         };
       }, false);
     },
-    [commitProject]
+    [commitProject, assetMap]
   );
 
   const handleAddPageToSection = useCallback(
@@ -3182,8 +3245,8 @@ export default function App() {
     [commitProject]
   );
 
-  const handleApplyFrameToPage = useCallback(
-    (pageId: string, style: PageElement['style']) => {
+  const applyFrameStyleToPhotoElement = useCallback(
+    (el: PageElement, style: PageElement['style']): PageElement => {
       const frameStyle: PageElement['style'] = {
         borderColor: style.borderColor,
         borderWidthMm: style.borderWidthMm,
@@ -3194,7 +3257,48 @@ export default function App() {
         frameBackgroundColor: style.frameBackgroundColor,
         cornerOrnament: style.cornerOrnament,
         shadow: style.shadow,
+        tapeColor: style.tapeColor,
+        scallopedBorder: style.scallopedBorder,
       };
+      const hasSnugFrame = Boolean(
+        style.framePreset &&
+          style.framePreset !== 'none' &&
+          ((style.framePaddingMm ?? 0) > 0 ||
+            (style.borderWidthMm ?? 0) > 0 ||
+            style.scallopedBorder ||
+            style.tapeColor)
+      );
+      if (hasSnugFrame && el.fitMode === 'contain' && el.assetId) {
+        const asset = assetMap.get(el.assetId);
+        if (asset) {
+          const capReserve = el.showCaption ? el.captionHeightMm ?? 8 : 0;
+          const fitted = snugBoxToImageAspect(
+            {
+              xMm: el.xMm,
+              yMm: el.yMm,
+              widthMm: el.widthMm,
+              heightMm: Math.max(8, el.heightMm - capReserve),
+            },
+            asset.aspectRatio,
+            style.framePaddingMm ?? 0
+          );
+          return {
+            ...el,
+            xMm: fitted.xMm,
+            yMm: fitted.yMm,
+            widthMm: fitted.widthMm,
+            heightMm: Number((fitted.heightMm + capReserve).toFixed(3)),
+            style: { ...el.style, ...frameStyle },
+          };
+        }
+      }
+      return { ...el, style: { ...el.style, ...frameStyle } };
+    },
+    [assetMap]
+  );
+
+  const handleApplyFrameToPage = useCallback(
+    (pageId: string, style: PageElement['style']) => {
       commitProject((prev) => ({
         ...prev,
         pages: prev.pages.map((p) =>
@@ -3202,7 +3306,7 @@ export default function App() {
             ? {
                 ...p,
                 elements: p.elements.map((el) =>
-                  el.type === 'photo' ? { ...el, style: { ...el.style, ...frameStyle } } : el
+                  el.type === 'photo' ? applyFrameStyleToPhotoElement(el, style) : el
                 ),
               }
             : p
@@ -3210,35 +3314,24 @@ export default function App() {
       }));
       notify('success', 'Photo frame applied to all photos on page');
     },
-    [commitProject, notify]
+    [commitProject, applyFrameStyleToPhotoElement, notify]
   );
 
   const handleApplyFrameToAllPhotos = useCallback(
     (style: PageElement['style']) => {
-      const frameStyle: PageElement['style'] = {
-        borderColor: style.borderColor,
-        borderWidthMm: style.borderWidthMm,
-        borderRadiusMm: style.borderRadiusMm,
-        borderStyle: style.borderStyle,
-        framePreset: style.framePreset,
-        framePaddingMm: style.framePaddingMm,
-        frameBackgroundColor: style.frameBackgroundColor,
-        cornerOrnament: style.cornerOrnament,
-        shadow: style.shadow,
-      };
       commitProject((prev) => ({
         ...prev,
         settings: { ...prev.settings, defaultPhotoFrame: style.framePreset ?? 'none' },
         pages: prev.pages.map((p) => ({
           ...p,
           elements: p.elements.map((el) =>
-            el.type === 'photo' ? { ...el, style: { ...el.style, ...frameStyle } } : el
+            el.type === 'photo' ? applyFrameStyleToPhotoElement(el, style) : el
           ),
         })),
       }));
       notify('success', 'Photo frame applied across entire album');
     },
-    [commitProject, notify]
+    [commitProject, applyFrameStyleToPhotoElement, notify]
   );
 
   const handleApplyPageFrameToAll = useCallback(
@@ -3283,6 +3376,209 @@ export default function App() {
       notify('success', fullBleed ? 'Full-bleed mode enabled on page' : 'Standard margin layout restored');
     },
     [project, assetMap, commitProject, notify]
+  );
+
+  const gatherChapterDividerAssets = useCallback(
+    (proj: AlbumProject, chapter: Chapter, currentPage: AlbumPage): PhotoAsset[] => {
+      const collected: PhotoAsset[] = [];
+      const seen = new Set<string>();
+      const pushAsset = (id: string | null | undefined) => {
+        if (!id || seen.has(id)) return;
+        const a = assetMap.get(id);
+        if (a) {
+          seen.add(id);
+          collected.push(a);
+        }
+      };
+      for (const el of currentPage.elements) {
+        if (el.type === 'photo') pushAsset(el.assetId);
+      }
+      for (const p of proj.pages) {
+        if (p.chapterId === chapter.id && p.kind === 'content') {
+          for (const el of p.elements) {
+            if (el.type === 'photo') pushAsset(el.assetId);
+            if (collected.length >= 6) return collected;
+          }
+        }
+      }
+      for (const id of chapter.assetIds) {
+        pushAsset(id);
+        if (collected.length >= 6) break;
+      }
+      return collected;
+    },
+    [assetMap]
+  );
+
+  const handleApplyDividerTemplate = useCallback(
+    (pageId: string, templateId: DividerTemplateId) => {
+      if (!project) return;
+      const page = project.pages.find((p) => p.id === pageId);
+      if (!page || page.kind !== 'divider' || !page.chapterId) return;
+      if (page.locked) {
+        notify('warning', 'Page is locked', 'Unlock the page to change its template.');
+        return;
+      }
+      const ch = project.chapters.find((c) => c.id === page.chapterId);
+      if (!ch) return;
+      const chapterAssets = gatherChapterDividerAssets(project, ch, page);
+      const updatedChapter: Chapter = { ...ch, dividerTemplateId: templateId };
+      const rebuilt = rebuildDividerPageWithTemplate(
+        page,
+        updatedChapter,
+        chapterAssets,
+        project.settings,
+        templateId,
+        true
+      );
+      commitProject((prev) => ({
+        ...prev,
+        chapters: prev.chapters.map((c) => (c.id === ch.id ? { ...c, dividerTemplateId: templateId } : c)),
+        pages: prev.pages.map((p) => (p.id === pageId ? rebuilt : p)),
+      }));
+      const label = DIVIDER_TEMPLATES.find((t) => t.id === templateId)?.label ?? templateId;
+      notify('success', `Chapter title set to "${label}"`);
+    },
+    [project, gatherChapterDividerAssets, commitProject, notify]
+  );
+
+  const handleApplyDividerTemplateToAll = useCallback(
+    (templateId: DividerTemplateId) => {
+      if (!project) return;
+      const curPage = project.pages[activePageIndex];
+      const curShowRule =
+        curPage?.kind === 'divider'
+          ? curPage.showDividerRule ?? project.settings.defaultShowDividerRule ?? true
+          : project.settings.defaultShowDividerRule ?? true;
+      let count = 0;
+      commitProject((prev) => ({
+        ...prev,
+        settings: {
+          ...prev.settings,
+          defaultDividerTemplateId: templateId,
+          defaultShowDividerRule: curShowRule,
+        },
+        chapters: prev.chapters.map((c) => ({
+          ...c,
+          dividerTemplateId: templateId,
+          showDividerRule: curShowRule,
+        })),
+        pages: prev.pages.map((p) => {
+          if (p.kind !== 'divider' || p.sectionId || !p.chapterId || p.locked) return p;
+          const ch = prev.chapters.find((c) => c.id === p.chapterId);
+          if (!ch) return p;
+          const chapterAssets = gatherChapterDividerAssets(prev, ch, p);
+          count++;
+          return rebuildDividerPageWithTemplate(
+            p,
+            { ...ch, dividerTemplateId: templateId, showDividerRule: curShowRule },
+            chapterAssets,
+            prev.settings,
+            templateId,
+            false,
+            curShowRule
+          );
+        }),
+      }));
+      const label = DIVIDER_TEMPLATES.find((t) => t.id === templateId)?.label ?? templateId;
+      notify('success', `Applied "${label}" to ${count} chapter title page${count === 1 ? '' : 's'}`);
+    },
+    [project, activePageIndex, gatherChapterDividerAssets, commitProject, notify]
+  );
+
+  const handleToggleDividerRule = useCallback(
+    (pageId: string, showRule: boolean) => {
+      if (!project) return;
+      const page = project.pages.find((p) => p.id === pageId);
+      if (!page || page.kind !== 'divider' || !page.chapterId || page.locked) return;
+      const ch = project.chapters.find((c) => c.id === page.chapterId);
+      if (!ch) return;
+      const chapterAssets = gatherChapterDividerAssets(project, ch, page);
+      const tplId = (page.dividerTemplateId ?? ch.dividerTemplateId ?? project.settings.defaultDividerTemplateId ?? 'minimal') as DividerTemplateId;
+      const rebuilt = rebuildDividerPageWithTemplate(
+        page,
+        { ...ch, showDividerRule: showRule },
+        chapterAssets,
+        project.settings,
+        tplId,
+        true,
+        showRule
+      );
+      commitProject((prev) => ({
+        ...prev,
+        chapters: prev.chapters.map((c) => (c.id === ch.id ? { ...c, showDividerRule: showRule } : c)),
+        pages: prev.pages.map((p) => (p.id === pageId ? rebuilt : p)),
+      }));
+      notify('info', showRule ? 'Divider line shown' : 'Divider line removed');
+    },
+    [project, gatherChapterDividerAssets, commitProject, notify]
+  );
+
+  const handleUpdatePageTextBand = useCallback(
+    (pageId: string, textBand: PageTextBandConfig) => {
+      if (!project) return;
+      const idx = project.pages.findIndex((p) => p.id === pageId);
+      if (idx === -1) return;
+      const page = project.pages[idx];
+      if (page.locked || page.kind !== 'content') return;
+      const ch = project.chapters.find((c) => c.id === page.chapterId) ?? null;
+      const updatedPage: AlbumPage = { ...page, textBand };
+      const rebuilt = regenerateSinglePage(
+        updatedPage,
+        ch,
+        idx + 1,
+        assetMap,
+        project.settings,
+        page.layoutSeed,
+        page.templateId ?? 'auto'
+      );
+      const nextPage: AlbumPage = { ...rebuilt, textBand };
+      commitProject(
+        (prev) => ({
+          ...prev,
+          pages: prev.pages.map((p) => (p.id === pageId ? nextPage : p)),
+        }),
+        false
+      );
+    },
+    [project, assetMap, commitProject]
+  );
+
+  const handleMixVarietyLayouts = useCallback(
+    (scope: 'album' | 'chapter', poolId: VarietyStylePoolId) => {
+      if (!project) return;
+      const curChapterId = project.pages[activePageIndex]?.chapterId ?? null;
+      const curChapter = curChapterId ? project.chapters.find((c) => c.id === curChapterId) ?? null : null;
+      const chapterFilter = scope === 'chapter' ? curChapter?.id ?? null : null;
+      if (scope === 'chapter' && (!chapterFilter || curChapter?.locked)) {
+        notify('warning', 'Chapter unavailable', 'Select an unlocked chapter to mix its layouts.');
+        return;
+      }
+      const seed = Date.now() % 1000000;
+      const result = applyVarietyLayoutsToAlbum(
+        project.pages,
+        project.chapters,
+        assetMap,
+        project.settings,
+        poolId,
+        seed,
+        chapterFilter
+      );
+      if (result.updatedCount === 0) {
+        notify('info', 'No unlocked content pages to update');
+        return;
+      }
+      commitProject((prev) => ({
+        ...prev,
+        pages: result.pages,
+      }));
+      const poolLabel = VARIETY_STYLE_POOLS[poolId].label;
+      notify(
+        'success',
+        `Mixed ${result.updatedCount} page${result.updatedCount === 1 ? '' : 's'} with ${poolLabel}`
+      );
+    },
+    [project, activePageIndex, assetMap, commitProject, notify]
   );
 
   const handleUpdateFullBleedBorder = useCallback(
@@ -3386,6 +3682,8 @@ export default function App() {
         location: '',
         assetIds: [],
         dividerStyle: s.dividerStyle,
+        dividerTemplateId: result.settings.defaultDividerTemplateId ?? 'minimal',
+        showDividerRule: result.settings.defaultShowDividerRule ?? true,
         locked: false,
         collapsed: false,
         targetImageCount: s.targetImageCount,
@@ -3921,7 +4219,9 @@ export default function App() {
 
       // Escape always closes active modal first, even when focused in an input
       if (e.key === 'Escape') {
-        if (pendingFolderImport) {
+        if (pendingCrossChapterAction) {
+          setPendingCrossChapterAction(null);
+        } else if (pendingFolderImport) {
           setPendingFolderImport(null);
         } else if (renamingTarget) {
           setRenamingTarget(null);
@@ -4185,6 +4485,7 @@ export default function App() {
     showSettings,
     showExport,
     showProjects,
+    pendingCrossChapterAction,
     pendingFolderImport,
     renamingTarget,
     selectedElementId,
@@ -4358,6 +4659,37 @@ export default function App() {
             disabled: !curPage || curPage.locked || curPage.kind !== 'content',
             onSelect: () => curPage && handleTogglePageFullBleed(curPage.id, !curPage.fullBleed, project.settings.photoGapMm),
           },
+          {
+            id: 'mix-all',
+            label: 'Mix varied layouts (all styles)',
+            separatorBefore: true,
+            disabled: assets.length === 0 || isSolving,
+            onSelect: () => handleMixVarietyLayouts('album', 'all'),
+          },
+          {
+            id: 'mix-editorial',
+            label: 'Mix editorial & minimal layouts',
+            disabled: assets.length === 0 || isSolving,
+            onSelect: () => handleMixVarietyLayouts('album', 'editorial'),
+          },
+          {
+            id: 'mix-scrapbook',
+            label: 'Mix scrapbook & taped layouts',
+            disabled: assets.length === 0 || isSolving,
+            onSelect: () => handleMixVarietyLayouts('album', 'scrapbook'),
+          },
+          {
+            id: 'mix-stamps',
+            label: 'Mix postage & bold layouts',
+            disabled: assets.length === 0 || isSolving,
+            onSelect: () => handleMixVarietyLayouts('album', 'stamps'),
+          },
+          {
+            id: 'mix-chapter',
+            label: 'Mix current chapter layouts',
+            disabled: !activeChapter || activeChapter.locked || assets.length === 0,
+            onSelect: () => handleMixVarietyLayouts('chapter', 'all'),
+          },
           { id: 'guides', label: 'Show bleed & safe guides', shortcut: 'G', checked: showGuides, separatorBefore: true, onSelect: () => setShowGuides((v) => !v) },
         ],
       },
@@ -4431,6 +4763,7 @@ export default function App() {
     handleRegeneratePage,
     handleToggleAlbumFullBleed,
     handleTogglePageFullBleed,
+    handleMixVarietyLayouts,
     runLayoutSolver,
     handleLoadTestDeck,
     handleStartTutorial,
@@ -6193,6 +6526,11 @@ export default function App() {
               onTogglePageFullBleed={handleTogglePageFullBleed}
               onUpdateFullBleedBorder={handleUpdateFullBleedBorder}
               onAdjustPagePhotoCount={handleAdjustPagePhotoCount}
+              onApplyDividerTemplate={handleApplyDividerTemplate}
+              onApplyDividerTemplateToAll={handleApplyDividerTemplateToAll}
+              onToggleDividerRule={handleToggleDividerRule}
+              onUpdatePageTextBand={handleUpdatePageTextBand}
+              onMixVarietyLayouts={handleMixVarietyLayouts}
               onNotify={(kind, msg, detail) => notify(kind, msg, detail)}
             />
           </div>
@@ -6496,6 +6834,62 @@ export default function App() {
           onComplete={handleCompleteTutorial}
           onSkip={handleSkipTutorial}
         />
+      )}
+
+      {pendingCrossChapterAction && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/45 p-4 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cross-chapter-confirm-title"
+          onClick={() => setPendingCrossChapterAction(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-xl border border-[#E2E5EA] bg-white p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#FFFAEB] text-[#B54708]">
+                <AlertTriangle className="h-4.5 w-4.5" strokeWidth={2} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h2
+                  id="cross-chapter-confirm-title"
+                  className="text-[14px] font-semibold text-[#111315]"
+                >
+                  {pendingCrossChapterAction.title}
+                </h2>
+                <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#4B525C]">
+                  {pendingCrossChapterAction.message}
+                </p>
+              </div>
+            </div>
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingCrossChapterAction(null);
+                  notify('info', 'Move cancelled', undefined, 1600);
+                }}
+                className="btn-press rounded-md border border-[#CBD0D8] bg-white px-3.5 py-2 text-[12px] font-medium text-[#111315] hover:bg-[#F7F8FA]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                autoFocus
+                onClick={() => {
+                  const action = pendingCrossChapterAction.onConfirm;
+                  setPendingCrossChapterAction(null);
+                  action();
+                }}
+                className="btn-press rounded-md bg-[#111315] px-3.5 py-2 text-[12px] font-medium text-white hover:bg-[#252930]"
+              >
+                {pendingCrossChapterAction.confirmLabel}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* BOTTOM-RIGHT STATUS & TOAST STACK */}

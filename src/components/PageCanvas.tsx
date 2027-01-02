@@ -11,7 +11,7 @@ import {
   setFocalPointCrop,
 } from '../engine/cropMath';
 import { AssetThumb } from './AssetThumb';
-import { PageFrameOverlay, PhotoCornerOrnaments } from './PageFrameOverlay';
+import { PageFrameOverlay, PhotoCornerOrnaments, PostageStampBorder, WashiTapeStrip } from './PageFrameOverlay';
 
 interface SnapGuide {
   axis: 'x' | 'y';
@@ -445,7 +445,7 @@ export function PageCanvas({
                     onDoubleClickText?.(el);
                   }
                 }}
-                className="group"
+                className={`group ${el.style.badgeShape === 'circle' ? 'flex flex-col items-center justify-center rounded-full shadow-lg' : el.style.backgroundColor ? 'flex flex-col justify-center' : ''}`}
                 style={{
                   position: 'absolute',
                   left: x,
@@ -454,6 +454,12 @@ export function PageCanvas({
                   height: h,
                   zIndex: Math.max(50, el.zIndex),
                   opacity: el.style.opacity ?? 1,
+                  backgroundColor: el.style.backgroundColor || undefined,
+                  borderRadius: el.style.badgeShape === 'circle' ? '9999px' : (el.style.borderRadiusMm ? el.style.borderRadiusMm * scalePxPerMm : undefined),
+                  border: el.style.borderWidthMm && el.style.borderWidthMm > 0
+                    ? `${Math.max(1, el.style.borderWidthMm * scalePxPerMm)}px ${el.style.borderStyle ?? 'solid'} ${el.style.borderColor || '#CBD0D8'}`
+                    : undefined,
+                  padding: el.style.framePaddingMm ? Math.max(2, el.style.framePaddingMm * scalePxPerMm) : undefined,
                   transform: el.rotationDeg ? `rotate(${el.rotationDeg}deg)` : undefined,
                   cursor: el.locked || page.locked ? 'default' : 'move',
                   touchAction: isSelected && !el.locked && !page.locked ? 'none' : undefined,
@@ -476,7 +482,7 @@ export function PageCanvas({
                       setEditingTextId(null);
                       onUpdateElement(page.id, el.id, { text: { ...el.text! } }, true);
                     }}
-                    className="h-full w-full resize-none bg-transparent outline-none"
+                    className={`w-full resize-none bg-transparent outline-none ${el.style.badgeShape === 'circle' || el.style.backgroundColor ? '' : 'h-full'}`}
                     style={{
                       fontFamily: `"${el.text.fontFamily}", sans-serif`,
                       fontSize: fontPx,
@@ -490,7 +496,7 @@ export function PageCanvas({
                   />
                 ) : (
                   <div
-                    className="h-full w-full whitespace-pre-wrap break-words"
+                    className={`w-full whitespace-pre-wrap break-words ${el.style.badgeShape === 'circle' || el.style.backgroundColor ? '' : 'h-full'}`}
                     style={{
                       fontFamily: `"${el.text.fontFamily}", sans-serif`,
                       fontSize: fontPx,
@@ -718,6 +724,17 @@ export function PageCanvas({
                       color={el.style.borderColor && el.style.borderColor !== '#CBD0D8' ? el.style.borderColor : '#23201B'}
                       sizePx={Math.max(7, 3.8 * scalePxPerMm)}
                     />
+                  )}
+                  {el.style.scallopedBorder && (
+                    <PostageStampBorder
+                      pageBgColor={page.background}
+                      widthPx={w}
+                      heightPx={hasCaption ? Math.max(12, h - (el.captionHeightMm ?? 8) * scalePxPerMm) : h}
+                      scalePxPerMm={scalePxPerMm}
+                    />
+                  )}
+                  {el.style.tapeColor && (
+                    <WashiTapeStrip color={el.style.tapeColor} widthPx={w} />
                   )}
                 </div>
               ) : (

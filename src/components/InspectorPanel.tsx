@@ -13,6 +13,7 @@ import {
   RefreshCw,
   RotateCcw,
   RotateCw,
+  Shuffle,
   Star,
   Trash2,
   Type,
@@ -24,9 +25,11 @@ import type {
   BorderLineStyle,
   Chapter,
   ChapterSection,
+  DividerTemplateId,
   PageElement,
   PageFrameConfig,
   PageFrameStyle,
+  PageTextBandConfig,
   PhotoAsset,
   PhotoFramePresetId,
 } from '../types/photobook';
@@ -38,10 +41,14 @@ import {
 } from '../engine/fontManager';
 import { FontPickerModal } from './FontPicker';
 import {
+  DIVIDER_TEMPLATES,
+  PAGE_BACKGROUND_SWATCHES,
   PAGE_FRAME_PRESETS,
   PHOTO_FRAME_PRESETS,
+  VARIETY_STYLE_POOLS,
   getLayoutDensityPreset,
   getPhotoFramePreset,
+  type VarietyStylePoolId,
 } from '../engine/themes';
 import {
   getCropZoomFactor,
@@ -50,6 +57,7 @@ import {
   setCropZoom,
   setFocalPointCrop,
 } from '../engine/cropMath';
+import { snugBoxToImageAspect } from '../engine/inspiredTemplates';
 import { AssetThumb } from './AssetThumb';
 
 interface InspectorPanelProps {
@@ -90,6 +98,11 @@ interface InspectorPanelProps {
   onTogglePageFullBleed?: (pageId: string, fullBleed: boolean, gapMm?: number) => void;
   onUpdateFullBleedBorder?: (gapMm: number, outerBorder: boolean, color: string) => void;
   onAdjustPagePhotoCount?: (pageId: string, targetCount: number) => void;
+  onApplyDividerTemplate?: (pageId: string, templateId: DividerTemplateId) => void;
+  onApplyDividerTemplateToAll?: (templateId: DividerTemplateId) => void;
+  onToggleDividerRule?: (pageId: string, showRule: boolean) => void;
+  onUpdatePageTextBand?: (pageId: string, textBand: PageTextBandConfig) => void;
+  onMixVarietyLayouts?: (scope: 'album' | 'chapter', poolId: VarietyStylePoolId) => void;
   onNotify?: (kind: 'success' | 'error' | 'info', msg: string, detail?: string) => void;
 }
 
@@ -102,6 +115,13 @@ const TEMPLATE_OPTIONS = [
   { id: 'hero-top', label: 'Hero top' },
   { id: 'rows', label: 'Rows' },
   { id: 'columns', label: 'Columns' },
+  { id: 'editorial-title-frame', label: 'Title + Photo' },
+  { id: 'polaroid-scatter', label: 'Polaroid' },
+  { id: 'taped-gallery', label: 'Taped' },
+  { id: 'photostrip', label: 'Photostrip' },
+  { id: 'stamp-grid', label: 'Stamps' },
+  { id: 'circle-collage', label: 'Circle Grid' },
+  { id: 'magazine-title-slot', label: 'Magazine' },
 ];
 
 function TemplateGlyph({ id, active }: { id: string; active: boolean }) {
@@ -176,6 +196,80 @@ function TemplateGlyph({ id, active }: { id: string; active: boolean }) {
       </span>
     );
   }
+  if (id === 'editorial-title-frame') {
+    return (
+      <span className={`${wrap} grid-rows-[0.45fr_1.4fr_0.45fr]`} aria-hidden="true">
+        <span className="mx-1 rounded-[1px] bg-[#111315]/35" />
+        <span className={block} />
+        <span className="mx-1.5 rounded-[1px] bg-[#111315]/20" />
+      </span>
+    );
+  }
+  if (id === 'polaroid-scatter') {
+    return (
+      <span className="relative flex h-5 w-7 shrink-0 items-center justify-center overflow-hidden rounded-[2px] border border-black/10 bg-[#EDE6DC]" aria-hidden="true">
+        <span className="absolute left-[3px] top-[3px] h-[11px] w-[10px] -rotate-6 border border-white bg-[#78716C]/70" />
+        <span className="absolute bottom-[2px] right-[3px] h-[11px] w-[10px] rotate-6 border border-white bg-[#1D4ED8]/60" />
+      </span>
+    );
+  }
+  if (id === 'taped-gallery') {
+    return (
+      <span className="relative grid h-5 w-7 shrink-0 grid-cols-2 gap-[2px] rounded-[2px] border border-black/10 bg-[#1D3F73]/15 p-[2.5px]" aria-hidden="true">
+        <span className="relative border border-white bg-[#475569]/70">
+          <span className="absolute -top-[1.5px] left-1/2 h-[2px] w-[5px] -translate-x-1/2 bg-[#93C5FD]" />
+        </span>
+        <span className="relative border border-white bg-[#1D4ED8]/55">
+          <span className="absolute -top-[1.5px] left-1/2 h-[2px] w-[5px] -translate-x-1/2 bg-[#93C5FD]" />
+        </span>
+      </span>
+    );
+  }
+  if (id === 'photostrip') {
+    return (
+      <span className={`${wrap} grid-cols-[0.6fr_1.4fr]`} aria-hidden="true">
+        <span className="grid grid-rows-3 gap-[1px]">
+          <span className={block} />
+          <span className={blockMuted} />
+          <span className={block} />
+        </span>
+        <span className={blockMuted} />
+      </span>
+    );
+  }
+  if (id === 'stamp-grid') {
+    return (
+      <span className="grid h-5 w-7 shrink-0 grid-cols-2 gap-[2px] rounded-[2px] border border-black/10 bg-[#8C2D1F]/80 p-[2.5px]" aria-hidden="true">
+        <span className="border border-dashed border-[#FAF3E0] bg-[#FAF3E0]/55" />
+        <span className="border border-dashed border-[#FAF3E0] bg-[#FAF3E0]/85" />
+      </span>
+    );
+  }
+  if (id === 'circle-collage') {
+    return (
+      <span className="relative grid h-5 w-7 shrink-0 grid-cols-2 grid-rows-2 gap-[1px] rounded-[2px] border border-black/10 bg-white p-[1.5px]" aria-hidden="true">
+        <span className={block} />
+        <span className={blockMuted} />
+        <span className={blockMuted} />
+        <span className={block} />
+        <span className="absolute left-1/2 top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-black/15 bg-white" />
+      </span>
+    );
+  }
+  if (id === 'magazine-title-slot') {
+    return (
+      <span className={`${wrap} grid-rows-[0.8fr_1.2fr]`} aria-hidden="true">
+        <span className="grid grid-cols-[1.2fr_0.8fr] gap-[1.5px]">
+          <span className={block} />
+          <span className={blockMuted} />
+        </span>
+        <span className="grid grid-cols-[0.7fr_1.3fr] gap-[1.5px]">
+          <span className="rounded-[1px] bg-[#111315]/30" />
+          <span className={blockMuted} />
+        </span>
+      </span>
+    );
+  }
   return (
     <span className={`${wrap} grid-cols-[1fr_1.2fr]`} aria-hidden="true">
       <span className="grid grid-rows-[1.4fr_1fr] gap-[1.5px]">
@@ -228,11 +322,17 @@ export function InspectorPanel({
   onTogglePageFullBleed,
   onUpdateFullBleedBorder,
   onAdjustPagePhotoCount,
+  onApplyDividerTemplate,
+  onApplyDividerTemplateToAll,
+  onToggleDividerRule,
+  onUpdatePageTextBand,
+  onMixVarietyLayouts,
   onNotify,
 }: InspectorPanelProps) {
   const [availableFonts, setAvailableFonts] = useState<string[]>(() => getAllAvailableFontNames());
   const [showFontPicker, setShowFontPicker] = useState(false);
   const [showAutoMenu, setShowAutoMenu] = useState(false);
+  const [varietyPool, setVarietyPool] = useState<VarietyStylePoolId>('all');
 
   const activePhotoCount = activePage
     ? activePage.elements.filter((e) => e.type === 'photo' && e.assetId).length
@@ -827,15 +927,46 @@ export function InspectorPanel({
                         type="button"
                         disabled={activePage.locked || selectedElement.locked}
                         onClick={() => {
+                          const nextStyle: PageElement['style'] = {
+                            ...selectedElement.style,
+                            tapeColor: undefined,
+                            scallopedBorder: undefined,
+                            ...preset.style,
+                            framePreset: preset.id as PhotoFramePresetId,
+                          };
+                          const hasSnugFrame = Boolean(
+                            preset.id !== 'none' &&
+                              (preset.style.framePaddingMm > 0 ||
+                                preset.style.borderWidthMm > 0 ||
+                                preset.style.scallopedBorder ||
+                                preset.style.tapeColor)
+                          );
+                          let rectPatch: Partial<PageElement> = {};
+                          if (hasSnugFrame && selectedElement.fitMode === 'contain' && selectedAsset) {
+                            const capReserve = selectedElement.showCaption ? selectedElement.captionHeightMm ?? 8 : 0;
+                            const fitted = snugBoxToImageAspect(
+                              {
+                                xMm: selectedElement.xMm,
+                                yMm: selectedElement.yMm,
+                                widthMm: selectedElement.widthMm,
+                                heightMm: Math.max(8, selectedElement.heightMm - capReserve),
+                              },
+                              selectedAsset.aspectRatio,
+                              preset.style.framePaddingMm ?? 0
+                            );
+                            rectPatch = {
+                              xMm: fitted.xMm,
+                              yMm: fitted.yMm,
+                              widthMm: fitted.widthMm,
+                              heightMm: Number((fitted.heightMm + capReserve).toFixed(3)),
+                            };
+                          }
                           onUpdateElement(
                             activePage.id,
                             selectedElement.id,
                             {
-                              style: {
-                                ...selectedElement.style,
-                                ...preset.style,
-                                framePreset: preset.id as PhotoFramePresetId,
-                              },
+                              ...rectPatch,
+                              style: nextStyle,
                             },
                             true
                           );
@@ -849,20 +980,28 @@ export function InspectorPanel({
                       >
                         <span
                           aria-hidden="true"
-                          className="h-4 w-5 shrink-0 rounded-[1px]"
+                          className="relative h-4 w-5 shrink-0 rounded-[1px]"
                           style={{
                             backgroundColor:
                               preset.style.frameBackgroundColor && preset.style.frameBackgroundColor !== 'transparent'
                                 ? preset.style.frameBackgroundColor
                                 : '#E5E7EB',
-                            border:
-                              preset.style.borderWidthMm > 0
+                            border: preset.style.scallopedBorder
+                              ? '1.5px dashed #B45309'
+                              : preset.style.borderWidthMm > 0
                                 ? `${preset.style.borderStyle === 'double' ? 3 : 1.5}px ${preset.style.borderStyle} ${preset.style.borderColor}`
                                 : '1px solid #CBD0D8',
                             borderRadius: preset.style.borderRadiusMm > 0 ? 3 : 1,
                             boxShadow: preset.style.shadow ? '0 2px 4px rgba(0,0,0,0.22)' : undefined,
                           }}
-                        />
+                        >
+                          {preset.style.tapeColor && (
+                            <span
+                              className="absolute -top-[2px] left-1/2 h-[3px] w-2.5 -translate-x-1/2 rounded-[0.5px]"
+                              style={{ backgroundColor: preset.style.tapeColor }}
+                            />
+                          )}
+                        </span>
                         <span className="truncate">{preset.label}</span>
                       </button>
                     );
@@ -1551,8 +1690,68 @@ export function InspectorPanel({
               </div>
             )}
 
+            {activePage.kind === 'divider' && !activePage.sectionId && activeChapter && onApplyDividerTemplate && (
+              <div className="space-y-2.5 rounded-md border border-[#E2E5EA] bg-[#F7F8FA] p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-[#111315]">Chapter title template</span>
+                  {onApplyDividerTemplateToAll && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onApplyDividerTemplateToAll(
+                          (activePage.dividerTemplateId ?? activeChapter.dividerTemplateId ?? 'minimal') as DividerTemplateId
+                        )
+                      }
+                      className="text-[10.5px] font-medium text-[#1D4ED8] hover:underline"
+                    >
+                      Apply to all
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {DIVIDER_TEMPLATES.map((tpl) => {
+                    const active = (activePage.dividerTemplateId ?? activeChapter.dividerTemplateId ?? 'minimal') === tpl.id;
+                    return (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        disabled={activePage.locked}
+                        title={tpl.desc}
+                        onClick={() => onApplyDividerTemplate(activePage.id, tpl.id as DividerTemplateId)}
+                        className={`btn-press rounded-md border px-2 py-1.5 text-left text-[10.5px] font-medium disabled:opacity-45 ${
+                          active
+                            ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
+                            : 'border-[#E2E5EA] bg-white text-[#4B525C] hover:border-[#CBD0D8] hover:text-[#111315]'
+                        }`}
+                      >
+                        <div className="truncate font-semibold">{tpl.label}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+                {onToggleDividerRule && (() => {
+                  const curTpl = (activePage.dividerTemplateId ?? activeChapter.dividerTemplateId ?? 'minimal') as DividerTemplateId;
+                  const supportsRule = curTpl === 'minimal' || curTpl === 'editorial-left' || curTpl === 'framed-card';
+                  if (!supportsRule) return null;
+                  const ruleOn = activePage.showDividerRule ?? activeChapter.showDividerRule ?? settings.defaultShowDividerRule ?? true;
+                  return (
+                    <label className="flex cursor-pointer items-center justify-between border-t border-[#E2E5EA] pt-2 text-[11px] font-medium text-[#4B525C]">
+                      <span>Centered divider line</span>
+                      <input
+                        type="checkbox"
+                        checked={ruleOn}
+                        disabled={activePage.locked}
+                        onChange={(e) => onToggleDividerRule(activePage.id, e.target.checked)}
+                        className="accent-[#1D4ED8]"
+                      />
+                    </label>
+                  );
+                })()}
+              </div>
+            )}
+
             {activePage.kind === 'content' && (
-              <div>
+              <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-medium text-[#4B525C]">Arrangement</span>
                   <button
@@ -1566,7 +1765,7 @@ export function InspectorPanel({
                     Regenerate
                   </button>
                 </div>
-                <div className="mt-2 grid grid-cols-2 gap-1.5">
+                <div className="grid grid-cols-2 gap-1.5">
                   {TEMPLATE_OPTIONS.map((t) => {
                     const active = (activePage.templateId ?? 'auto') === t.id;
                     return (
@@ -1575,7 +1774,7 @@ export function InspectorPanel({
                         type="button"
                         disabled={activePage.locked}
                         onClick={() => onRegeneratePage(activePage.id, t.id)}
-                        className={`btn-press flex items-center gap-2 rounded-md border px-2 py-1.5 text-[11px] font-medium ${
+                        className={`btn-press flex items-center gap-2 rounded-md border px-2 py-1.5 text-[11px] font-medium disabled:opacity-45 ${
                           active
                             ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
                             : 'border-[#E2E5EA] bg-[#F7F8FA] text-[#4B525C] hover:border-[#CBD0D8] hover:text-[#111315]'
@@ -1587,8 +1786,128 @@ export function InspectorPanel({
                     );
                   })}
                 </div>
+
+                {onMixVarietyLayouts && (
+                  <div className="space-y-1.5 rounded-md border border-[#E2E5EA] bg-[#F7F8FA] p-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10.5px] font-medium text-[#4B525C]">Mix layouts</span>
+                      <select
+                        aria-label="Layout variety style pool"
+                        value={varietyPool}
+                        onChange={(e) => setVarietyPool(e.target.value as VarietyStylePoolId)}
+                        className="rounded border border-[#CBD0D8] bg-white px-1.5 py-0.5 text-[10.5px] text-[#111315]"
+                      >
+                        {Object.entries(VARIETY_STYLE_POOLS).map(([id, pool]) => (
+                          <option key={id} value={id}>{pool.label}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onMixVarietyLayouts('album', varietyPool)}
+                        className="btn-press inline-flex items-center justify-center gap-1 rounded-md border border-[#1D4ED8]/30 bg-white px-2 py-1 text-[10.5px] font-medium text-[#1D4ED8] hover:bg-[#EFF6FF]"
+                      >
+                        <Shuffle className="h-3 w-3" strokeWidth={2} />
+                        Mix album
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!activeChapter || activeChapter.locked}
+                        onClick={() => onMixVarietyLayouts('chapter', varietyPool)}
+                        className="btn-press inline-flex items-center justify-center gap-1 rounded-md border border-[#E2E5EA] bg-white px-2 py-1 text-[10.5px] font-medium text-[#4B525C] hover:border-[#CBD0D8] hover:text-[#111315] disabled:opacity-45"
+                      >
+                        <Shuffle className="h-3 w-3" strokeWidth={2} />
+                        Mix chapter
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
+
+            {activePage.kind === 'content' && onUpdatePageTextBand && (() => {
+              const band: PageTextBandConfig = activePage.textBand ?? {
+                placement: 'none',
+                title: '',
+                description: '',
+                align: 'center',
+              };
+              const updateBand = (patch: Partial<PageTextBandConfig>) => {
+                onUpdatePageTextBand(activePage.id, { ...band, ...patch });
+              };
+              return (
+                <div className="space-y-2 border-t border-[#E2E5EA] pt-3">
+                  <span className="text-[11px] font-medium text-[#4B525C]">Header / footer text</span>
+                  <div className="grid grid-cols-4 gap-0.5 rounded-md bg-[#F1F2F5] p-0.5">
+                    {(['none', 'top', 'bottom', 'both'] as const).map((pos) => (
+                      <button
+                        key={pos}
+                        type="button"
+                        disabled={activePage.locked}
+                        onClick={() => updateBand({ placement: pos })}
+                        className={`btn-press rounded px-1.5 py-1 text-[10.5px] font-medium capitalize disabled:opacity-45 ${
+                          band.placement === pos
+                            ? 'bg-white text-[#111315] shadow-xs'
+                            : 'text-[#4B525C] hover:text-[#111315]'
+                        }`}
+                      >
+                        {pos}
+                      </button>
+                    ))}
+                  </div>
+                  {band.placement !== 'none' && (
+                    <div className="space-y-2 rounded-md border border-[#E2E5EA] bg-[#F7F8FA] p-2">
+                      {(band.placement === 'top' || band.placement === 'both') && (
+                        <label className="block text-[10.5px] font-medium text-[#4B525C]">
+                          Title
+                          <input
+                            type="text"
+                            disabled={activePage.locked}
+                            value={band.title}
+                            placeholder="Page heading"
+                            onChange={(e) => updateBand({ title: e.target.value })}
+                            className="mt-1 w-full rounded border border-[#CBD0D8] bg-white px-2 py-1 text-[11.5px] text-[#111315] focus:border-[#1D4ED8] focus:outline-none"
+                          />
+                        </label>
+                      )}
+                      {(band.placement === 'bottom' || band.placement === 'both') && (
+                        <label className="block text-[10.5px] font-medium text-[#4B525C]">
+                          Description
+                          <textarea
+                            rows={2}
+                            disabled={activePage.locked}
+                            value={band.description}
+                            placeholder="Short note or caption"
+                            onChange={(e) => updateBand({ description: e.target.value })}
+                            className="mt-1 w-full resize-none rounded border border-[#CBD0D8] bg-white px-2 py-1 text-[11.5px] text-[#111315] focus:border-[#1D4ED8] focus:outline-none"
+                          />
+                        </label>
+                      )}
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10.5px] text-[#666E7A]">Alignment</span>
+                        <div className="flex gap-0.5 rounded bg-white p-0.5 border border-[#E2E5EA]">
+                          {(['left', 'center', 'right'] as const).map((al) => (
+                            <button
+                              key={al}
+                              type="button"
+                              aria-label={`Align ${al}`}
+                              disabled={activePage.locked}
+                              onClick={() => updateBand({ align: al })}
+                              className={`btn-press rounded p-1 ${
+                                band.align === al ? 'bg-[#EFF6FF] text-[#1D4ED8]' : 'text-[#666E7A] hover:text-[#111315]'
+                              }`}
+                            >
+                              {al === 'left' ? <AlignLeft className="h-3 w-3" /> : al === 'center' ? <AlignCenter className="h-3 w-3" /> : <AlignRight className="h-3 w-3" />}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {activePage.kind === 'content' && onTogglePageFullBleed && (
               <div className="space-y-2.5 border-t border-[#E2E5EA] pt-3">
@@ -1765,29 +2084,52 @@ export function InspectorPanel({
               )}
             </div>
 
-            <label className="block">
-              <span className="text-[11px] font-medium text-[#4B525C]">Page background</span>
-              <div className="mt-1.5 flex items-center gap-2 rounded-md border border-[#E2E5EA] bg-[#F7F8FA] px-2 py-1.5">
-                <input
-                  type="color"
-                  value={activePage.background}
-                  onChange={(e) => onUpdatePage(activePage.id, { background: e.target.value })}
-                  className="h-5 w-7 cursor-pointer rounded border border-black/10 bg-white p-0"
-                />
-                <span className="font-mono text-[11px] text-[#111315]">{activePage.background}</span>
-                {activePage.background !== settings.backgroundColor && (
-                  <button
-                    type="button"
-                    onClick={() => onUpdatePage(activePage.id, { background: settings.backgroundColor })}
-                    aria-label="Reset page background"
-                    title="Reset to theme background"
-                    className="btn-press ml-auto rounded p-1 text-[#666E7A] hover:text-[#111315]"
-                  >
-                    <RotateCcw className="h-3 w-3" />
-                  </button>
-                )}
+            <div className="space-y-1.5">
+              <label className="block">
+                <span className="text-[11px] font-medium text-[#4B525C]">Page background</span>
+                <div className="mt-1.5 flex items-center gap-2 rounded-md border border-[#E2E5EA] bg-[#F7F8FA] px-2 py-1.5">
+                  <input
+                    type="color"
+                    value={activePage.background}
+                    onChange={(e) => onUpdatePage(activePage.id, { background: e.target.value })}
+                    className="h-5 w-7 cursor-pointer rounded border border-black/10 bg-white p-0"
+                  />
+                  <span className="font-mono text-[11px] text-[#111315]">{activePage.background}</span>
+                  {activePage.background !== settings.backgroundColor && (
+                    <button
+                      type="button"
+                      onClick={() => onUpdatePage(activePage.id, { background: settings.backgroundColor })}
+                      aria-label="Reset page background"
+                      title="Reset to theme background"
+                      className="btn-press ml-auto rounded p-1 text-[#666E7A] hover:text-[#111315]"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+              </label>
+              <div className="grid grid-cols-8 gap-1">
+                {PAGE_BACKGROUND_SWATCHES.map((sw) => {
+                  const isActive = activePage.background.toLowerCase() === sw.hex.toLowerCase();
+                  return (
+                    <button
+                      key={sw.hex}
+                      type="button"
+                      title={sw.label}
+                      aria-label={`Set page background to ${sw.label}`}
+                      onClick={() => {
+                        onUpdatePage(activePage.id, { background: sw.hex });
+                        onNotify?.('info', `Background set to ${sw.label}`);
+                      }}
+                      className={`btn-press h-5 rounded border transition-transform ${
+                        isActive ? 'scale-105 border-[#1D4ED8] ring-1 ring-[#1D4ED8]' : 'border-black/15 hover:scale-105'
+                      }`}
+                      style={{ backgroundColor: sw.hex }}
+                    />
+                  );
+                })}
               </div>
-            </label>
+            </div>
 
             <label className="block">
               <span className="text-[11px] font-medium text-[#4B525C]">Chapter</span>
